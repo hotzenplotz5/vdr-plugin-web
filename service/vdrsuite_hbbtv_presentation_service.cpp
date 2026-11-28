@@ -416,16 +416,20 @@ bool VdrSuiteHbbtvPresentationStore::ApplyBgraPatch(
     int width,
     int height)
 {
-    if (image == nullptr ||
-        !validDimensions(
-            renderWidth,
-            renderHeight,
-            x,
-            y,
-            width,
-            height))
-    {
-        return false;
+    return ApplyBgraRegions(renderWidth, renderHeight,
+        {{image, x, y, width, height}});
+}
+
+bool VdrSuiteHbbtvPresentationStore::ApplyBgraRegions(
+    int renderWidth, int renderHeight,
+    const std::vector<VdrSuiteHbbtvBgraRegion>& regions)
+{
+    if (regions.empty()) return true;
+    for (const auto& region : regions) {
+        if (region.image == nullptr ||
+            !validDimensions(renderWidth, renderHeight,
+                region.x, region.y, region.width, region.height))
+            return false;
     }
 
     std::string changedSessionId;
@@ -476,57 +480,59 @@ bool VdrSuiteHbbtvPresentationStore::ApplyBgraPatch(
         presentation.dirtyBaseRevision = 0;
     }
 
-    const std::size_t sourceStride =
-        static_cast<std::size_t>(width) * 4U;
-    const std::size_t destinationStride =
-        static_cast<std::size_t>(renderWidth) * 4U;
+    for (const auto& region : regions) {
+        const auto* image = region.image;
+        const int x = region.x, y = region.y;
+        const int width = region.width, height = region.height;
+        const std::size_t sourceStride =
+            static_cast<std::size_t>(width) * 4U;
+        const std::size_t destinationStride =
+            static_cast<std::size_t>(renderWidth) * 4U;
 
-    for (int row = 0; row < height; ++row)
-    {
-        const std::size_t sourceOffset =
-            static_cast<std::size_t>(row) * sourceStride;
-        const std::size_t destinationOffset =
-            (static_cast<std::size_t>(y + row) *
-                 destinationStride) +
-            static_cast<std::size_t>(x) * 4U;
-
-        for (int column = 0; column < width; ++column)
+        for (int row = 0; row < height; ++row)
         {
-            const std::size_t sourcePixel =
-                sourceOffset + static_cast<std::size_t>(column) * 4U;
-            const std::size_t destinationPixel =
-                destinationOffset + static_cast<std::size_t>(column) * 4U;
+            const std::size_t sourceOffset =
+                static_cast<std::size_t>(row) * sourceStride;
+            const std::size_t destinationOffset =
+                (static_cast<std::size_t>(y + row) *
+                     destinationStride) +
+                static_cast<std::size_t>(x) * 4U;
 
-            const bool wasVisible =
-                presentation.bgra[destinationPixel + 3U] != 0U;
-            const bool isVisible =
-                image[sourcePixel + 3U] != 0U;
-
-            if (wasVisible != isVisible)
+            for (int column = 0; column < width; ++column)
             {
-                if (isVisible)
-                    ++presentation.visibleAlphaPixels;
-                else if (presentation.visibleAlphaPixels != 0U)
-                    --presentation.visibleAlphaPixels;
-            }
+                const std::size_t sourcePixel =
+                    sourceOffset + static_cast<std::size_t>(column) * 4U;
+                const std::size_t destinationPixel =
+                    destinationOffset + static_cast<std::size_t>(column) * 4U;
 
-            std::memcpy(
-                presentation.bgra.data() + destinationPixel,
-                image + sourcePixel,
-                4U);
+                const bool wasVisible =
+                    presentation.bgra[destinationPixel + 3U] != 0U;
+                const bool isVisible =
+                    image[sourcePixel + 3U] != 0U;
+
+                if (wasVisible != isVisible)
+                {
+                    if (isVisible)
+                        ++presentation.visibleAlphaPixels;
+                    else if (presentation.visibleAlphaPixels != 0U)
+                        --presentation.visibleAlphaPixels;
+                }
+
+                std::memcpy(
+                    presentation.bgra.data() + destinationPixel,
+                    image + sourcePixel,
+                    4U);
+            }
         }
+        includeDirtyRect(presentation,
+            static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y),
+            static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
     }
 
     ++presentation.frameRevision;
     if (presentation.frameRevision == 0)
         presentation.frameRevision = 1;
     presentation.observedAt = unixSeconds();
-    includeDirtyRect(
-        presentation,
-        static_cast<std::uint32_t>(x),
-        static_cast<std::uint32_t>(y),
-        static_cast<std::uint32_t>(width),
-        static_cast<std::uint32_t>(height));
 
     // Keep an already encoded snapshot stable while SuiteBridge is reading
     // its chunks. A newer BGRA revision may arrive concurrently; the next

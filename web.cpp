@@ -31,6 +31,7 @@
 #include "service/vdrsuite_hbbtv_discovery_service.h"
 #include "service/vdrsuite_hbbtv_runtime_service.h"
 #include "service/vdrsuite_hbbtv_presentation_service.h"
+#include "service/vdrsuite_hbbtv_frame_capture.h"
 #include "service/vdrsuite_hbbtv_media_service.h"
 #include "dummyosd.h"
 #include "debuglog.h"
@@ -620,6 +621,13 @@ bool VdrPluginWebServer::OsdEmpty(const OsdEmptyType &input) {
 }
 
 bool VdrPluginWebServer::ProcessOsdShm(const ProcessOsdShmType &input) {
+    // A Suite-owned browser session can outlive the native VDR OSD.
+    // Publish the complete dirty-region batch without depending on a page.
+    if (vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
+        return VdrSuiteHbbtvFrameCapture::CaptureShmFrame(input);
+    }
+
     VideoPlayer::SetBrowserSize(input.render_width, input.render_height);
 
     // the page must not be deleted while drawing
@@ -721,6 +729,13 @@ bool VdrPluginWebServer::StreamEventFilter(const StreamEventFilterType &input) {
 }
 
 bool VdrPluginWebServer::ProcessOsdFrame(const ProcessOsdFrameType &input) {
+    // A Suite-owned browser session can outlive the native VDR OSD.
+    // Publish the complete dirty-region batch without depending on a page.
+    if (vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
+        return VdrSuiteHbbtvFrameCapture::CaptureFrame(input);
+    }
+
     VideoPlayer::SetBrowserSize(input.render_width, input.render_height);
 
     // the page must not be deleted while drawing

@@ -2,6 +2,9 @@
 #include <mutex>
 #include <utility>
 
+#include <string>
+#include <thrift/TOutput.h>
+
 #include "debuglog.h"
 #include "TranscoderClient.h"
 #include "TransportBuffer.h"
@@ -28,7 +31,11 @@ TranscoderClient::TranscoderClient(std::string vdrIp, int vdrPort) {
 
     client = new RemoteTranscoderClient(protocol);
 
+#ifdef VDRWEB_THRIFT_GLOBAL_OUTPUT
+    GlobalOutput.setOutputFunction(transcoderClientOutputFunction);
+#else
     TOutput::instance().setOutputFunction(transcoderClientOutputFunction);
+#endif
 }
 
 TranscoderClient::~TranscoderClient() {

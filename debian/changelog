@@ -1,3 +1,11 @@
+vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite3) unstable; urgency=medium
+
+  * Default new HbbTV installations to Full HD graphics.
+  * Capture batched raw/QOI and shared-memory OSD updates for Suite presentation.
+  * Select the installed system Thrift diagnostics API at compile time.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Sat, 28 Nov 2026 17:43:00 +0100
+
 vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite2) unstable; urgency=medium
 
   * Sync HbbTV channel switching and video lifecycle fixes through upstream b6218529.

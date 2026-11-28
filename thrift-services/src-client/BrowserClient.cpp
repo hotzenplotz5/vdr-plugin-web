@@ -2,6 +2,9 @@
 #include <mutex>
 #include <sys/socket.h>
 
+#include <string>
+#include <thrift/TOutput.h>
+
 #include "debuglog.h"
 #include "BrowserClient.h"
 #include "TransportBuffer.h"
@@ -28,7 +31,11 @@ BrowserClient::BrowserClient(std::string vdrIp, int vdrPort) {
 
     client = new CefBrowserClient(protocol);
 
+#ifdef VDRWEB_THRIFT_GLOBAL_OUTPUT
+    GlobalOutput.setOutputFunction(browserClientOutputFunction);
+#else
     TOutput::instance().setOutputFunction(browserClientOutputFunction);
+#endif
 }
 
 BrowserClient::~BrowserClient() {

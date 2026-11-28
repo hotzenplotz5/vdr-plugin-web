@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #define VDRWEB_SERVICE_HBBTV_PRESENTATION_V2 "VdrWeb::HbbtvPresentation-v2"
 #define VDRWEB_SERVICE_HBBTV_PRESENTATION_CHANGED_V1 "VdrWeb::HbbtvPresentationChanged-v1"
@@ -77,6 +78,14 @@ struct VdrWebHbbtvPresentationChangedV1 {
     char sessionId[VDRWEB_HBBTV_SESSION_ID_MAX];
 };
 
+struct VdrSuiteHbbtvBgraRegion {
+    const std::uint8_t* image;
+    int x;
+    int y;
+    int width;
+    int height;
+};
+
 class VdrSuiteHbbtvPresentationStore final {
 public:
     static void BeginSession(const std::string& sessionId);
@@ -98,6 +107,10 @@ public:
         int y,
         int width,
         int height);
+
+    // One browser frame, one revision and one event, after all regions are copied.
+    static bool ApplyBgraRegions(int renderWidth, int renderHeight,
+        const std::vector<VdrSuiteHbbtvBgraRegion>& regions);
 
     static bool Read(VdrWebHbbtvPresentationV2& message);
 
