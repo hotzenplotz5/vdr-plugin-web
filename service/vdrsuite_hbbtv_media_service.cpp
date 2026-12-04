@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -66,15 +67,27 @@ public:
 
         std::vector<std::uint8_t> chunk(data, data + size);
         {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (queuedBytes_ > MaximumBufferedBytes - size) {
-                markFailedLocked();
+            std::unique_lock<std::mutex> lock(mutex_);
+            // The producer uses synchronous ProcessTSPacket RPCs with a
+            // ten-second receive timeout. Apply backpressure to that worker,
+            // not the VDR main thread. A temporary full queue is not a broken
+            // source. Keep the existing memory bound and leave time for the
+            // caller to receive its reply if the consumer never drains.
+            const bool room = wake_.wait_for(
+                lock, std::chrono::seconds(5), [this, size]() {
+                    return stopping_.load(std::memory_order_acquire) ||
+                        queuedBytes_ <= MaximumBufferedBytes - size;
+                });
+            if (stopping_.load(std::memory_order_acquire))
+                return false;
+            if (!room) {
+                markFailedLocked("consumer_backpressure_timeout");
                 return false;
             }
             queuedBytes_ += size;
             queue_.push_back(std::move(chunk));
         }
-        wake_.notify_one();
+        wake_.notify_all();
         return true;
     }
 
@@ -193,8 +206,14 @@ private:
         return true;
     }
 
-    void markFailedLocked()
+    void markFailedLocked(const char* reason)
     {
+        if (stopping_.load(std::memory_order_acquire))
+            return;
+        std::fprintf(stderr,
+            "[vdrweb] HBBTV_MEDIA_SOURCE_FAILED reason=%s queued_bytes=%zu connected=%d\n",
+            reason, queuedBytes_,
+            connected_.load(std::memory_order_acquire) ? 1 : 0);
         failed_.store(true, std::memory_order_release);
         stopping_.store(true, std::memory_order_release);
         if (clientFd_ >= 0)
@@ -309,7 +328,7 @@ private:
             if (client < 0) {
                 if (!acceptClient()) {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    markFailedLocked();
+                    markFailedLocked("socket_accept_failed");
                     break;
                 }
                 continue;
@@ -335,10 +354,11 @@ private:
                 queuedBytes_ -= chunk.size();
                 client = clientFd_;
             }
+            wake_.notify_all();
 
             if (client < 0 || !sendAll(client, chunk)) {
                 std::lock_guard<std::mutex> lock(mutex_);
-                markFailedLocked();
+                markFailedLocked("socket_send_failed");
                 break;
             }
         }
