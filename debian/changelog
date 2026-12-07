@@ -1,3 +1,13 @@
+vdr-plugin-web (0.0.1+git20261204-160-4c530c7-1yavdr1+vdrsuite5) unstable; urgency=medium
+
+  * Version the actual VDR-Suite fork snapshot 4c530c7 (2026-12-04,
+    first-parent revision 160) rather than the older upstream base, so
+    APT selects the daily fork over the observed 2026-11-30 yaVDR build.
+  * Keep the upstream base and integration history in earlier entries;
+    this is a packaging-only change, not a new upstream merge.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Mon, 07 Dec 2026 16:57:00 +0000
+
 vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite4) unstable; urgency=medium
 
   * Apply bounded backpressure to the Suite HbbTV media producer instead of
