@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -170,6 +171,45 @@ int main()
     assert(stopped.state == VDRWEB_HBBTV_MEDIA_STATE_STOPPED);
     assert(stopped.socketPath[0] == '\0');
     ::close(secondClient);
+
+    // A slow-starting consumer must not kill the source when its bounded
+    // queue fills. The next append waits and resumes without losing bytes.
+    assert(VdrSuiteHbbtvMediaStore::BeginVideo("backpressure"));
+    const auto congested = readMedia("session-media");
+    std::vector<std::uint8_t> chunk(1024U * 1024U, 0x47);
+    for (unsigned int i = 0; i < 8; ++i)
+        assert(VdrSuiteHbbtvMediaStore::AppendTs(chunk.data(), chunk.size()));
+    auto pending = std::async(std::launch::async, [&chunk]() {
+        return VdrSuiteHbbtvMediaStore::AppendTs(chunk.data(), chunk.size());
+    });
+    assert(pending.wait_for(std::chrono::milliseconds(100)) ==
+        std::future_status::timeout);
+    assert(readMedia("session-media").state ==
+        VDRWEB_HBBTV_MEDIA_STATE_STREAMING);
+    const int slowClient = connectSocket(congested.socketPath);
+    for (unsigned int i = 0; i < 9; ++i)
+        assert(receiveBytes(slowClient, chunk.size()) == chunk);
+    assert(pending.get());
+    assert(readMedia("session-media").state ==
+        VDRWEB_HBBTV_MEDIA_STATE_STREAMING);
+    VdrSuiteHbbtvMediaStore::StopVideo();
+    ::close(slowClient);
+
+    // Explicit stop must wake a producer blocked before consumer connect.
+    assert(VdrSuiteHbbtvMediaStore::BeginVideo("stop-backpressure"));
+    for (unsigned int i = 0; i < 8; ++i)
+        assert(VdrSuiteHbbtvMediaStore::AppendTs(chunk.data(), chunk.size()));
+    auto cancelled = std::async(std::launch::async, [&chunk]() {
+        return VdrSuiteHbbtvMediaStore::AppendTs(chunk.data(), chunk.size());
+    });
+    assert(cancelled.wait_for(std::chrono::milliseconds(100)) ==
+        std::future_status::timeout);
+    VdrSuiteHbbtvMediaStore::StopVideo();
+    assert(cancelled.wait_for(std::chrono::seconds(1)) ==
+        std::future_status::ready);
+    assert(!cancelled.get());
+    assert(readMedia("session-media").state ==
+        VDRWEB_HBBTV_MEDIA_STATE_STOPPED);
 
     auto wrong = readMedia("other-session");
     assert(

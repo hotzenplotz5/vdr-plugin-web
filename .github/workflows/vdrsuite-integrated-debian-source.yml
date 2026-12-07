@@ -77,7 +77,7 @@ jobs:
           test -f debian/patches/0003-vdrsuite-hbbtv-presentation-media.patch
           test -f debian/patches/0004-vdrsuite-hbbtv-tests-and-cef-tools.patch
           sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d' debian/patches/series |
-            diff -u - <(printf '%s\n' enable_fastscale.patch fix_thrift-services_ftbs.patch)
+            diff -u - <(printf '%s\n' enable_fastscale.patch)
           test "$(cat debian/source/format)" = '3.0 (quilt)'
           echo 'INTEGRATED_HBBTV_NO_DUPLICATE_QUILT=PASS'
       - name: Create exact-source orig fixture, roundtrip Debian DSC and build as unprivileged user
@@ -107,7 +107,9 @@ jobs:
             test -s service/vdrsuite_hbbtv_media_service.cpp
             test -s service/vdrsuite_hbbtv_runtime_service.h
             grep -Fq "ENABLE_FAST_SCALE ?= 1" Makefile
-            grep -Fq "GlobalOutput.setOutputFunction" thrift-services/src-client/BrowserClient.cpp
+            grep -Fq "THRIFT_HAS_INSTANCE" Makefile
+            grep -Fq "VDRWEB_THRIFT_GLOBAL_OUTPUT" thrift-services/src-client/BrowserClient.cpp
+            pkg-config --modversion thrift
             make test-vdrsuite-hbbtv
             dpkg-checkbuilddeps -B
             dpkg-buildpackage -b -us -uc
@@ -117,6 +119,14 @@ jobs:
           test "$(dpkg-deb --field "$deb" Package)" = vdr-plugin-web
           dpkg-deb --field "$deb" Depends | grep -F 'vdr-abi-2.8.3-0yavdr'
           dpkg-deb --contents "$deb" | grep -F 'libvdr-web.so.14'
+          # Load the actual package plugin into the installed VDR executable.
+          payload="$stage/plugin-payload"
+          dpkg-deb -x "$deb" "$payload"
+          plugin="$(find "$payload" -type f -name 'libvdr-web.so.14' -print -quit)"
+          test -n "$plugin"
+          vdr -L "$(dirname "$plugin")" -P "web -c $payload/etc/vdr/sockets.ini" --version | tee "$stage/vdr-plugin-version.txt"
+          grep -E '^web \(' "$stage/vdr-plugin-version.txt"
+          echo "INTEGRATED_WEB_VDR_LOAD=PASS series=$SERIES"
           dpkg-deb --contents "$deb" | grep -F 'vdr-suite-tools/apply_cefbrowser_zdf_controls_fix.py'
           echo "INTEGRATED_HBBTV_DEBIAN_DSC_BINARY=PASS series=$SERIES"
           echo 'SOURCE_TARBALL_PROVENANCE=CI_FIXTURE_NOT_LAUNCHPAD_RECIPE'
