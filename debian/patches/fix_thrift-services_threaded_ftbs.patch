@@ -1,0 +1,55 @@
+Description: Preserve Debian Thrift compatibility with the updated threaded clients
+ Keep the larger upstream transport buffer and timeouts.
+
+--- a/thrift-services/src-client/BrowserClient.cpp
++++ b/thrift-services/src-client/BrowserClient.cpp
+@@ -6,6 +6,8 @@
+ #include "BrowserClient.h"
+ #include "TransportBuffer.h"
+ 
++#include <thrift/TOutput.h>
++
+ using namespace apache::thrift;
+ using namespace apache::thrift::protocol;
+ using namespace apache::thrift::transport;
+@@ -23,11 +25,11 @@
+     socket->setConnTimeout(3000);
+     socket->setSendTimeout(10000);
+     socket->setRecvTimeout(10000);
+-    transport = static_cast<const std::shared_ptr<TTransport>>(new TBufferedTransport(socket, THRIFT_TRANSPORT_BUFFER_SIZE, THRIFT_TRANSPORT_BUFFER_SIZE));
++    transport = std::make_shared<TBufferedTransport>(socket, THRIFT_TRANSPORT_BUFFER_SIZE, THRIFT_TRANSPORT_BUFFER_SIZE);
+-    std::shared_ptr<TProtocol> protocol(new TBinaryProtocol(transport));
++    std::shared_ptr<TProtocol> protocol = std::make_shared<TBinaryProtocol>(transport);
+ 
+     client = new CefBrowserClient(protocol);
+ 
+-    TOutput::instance().setOutputFunction(browserClientOutputFunction);
++    GlobalOutput.setOutputFunction(browserClientOutputFunction);
+ }
+ 
+--- a/thrift-services/src-client/TranscoderClient.cpp
++++ b/thrift-services/src-client/TranscoderClient.cpp
+@@ -6,6 +6,8 @@
+ #include "TranscoderClient.h"
+ #include "TransportBuffer.h"
+ 
++#include <thrift/TOutput.h>
++
+ using namespace apache::thrift;
+ using namespace apache::thrift::protocol;
+ using namespace apache::thrift::transport;
+@@ -23,11 +25,11 @@
+     socket->setConnTimeout(3000);
+     socket->setSendTimeout(10000);
+     socket->setRecvTimeout(60000);   // Probe of a slow stream can take a while
+-    transport = static_cast<const std::shared_ptr<TTransport>>(new TBufferedTransport(socket, THRIFT_TRANSPORT_BUFFER_SIZE, THRIFT_TRANSPORT_BUFFER_SIZE));
++    transport = std::make_shared<TBufferedTransport>(socket, THRIFT_TRANSPORT_BUFFER_SIZE, THRIFT_TRANSPORT_BUFFER_SIZE);
+-    std::shared_ptr<TProtocol> protocol(new TBinaryProtocol(transport));
++    std::shared_ptr<TProtocol> protocol = std::make_shared<TBinaryProtocol>(transport);
+ 
+     client = new RemoteTranscoderClient(protocol);
+ 
+-    TOutput::instance().setOutputFunction(transcoderClientOutputFunction);
++    GlobalOutput.setOutputFunction(transcoderClientOutputFunction);
+ }
+ 

@@ -137,10 +137,11 @@ main_body = web[main_start:]
 
 for required in (
     'VdrSuiteHbbtvUiCommandType::ResetPlayer',
-    'cControl::Shutdown()',
+    'releasePlayer()',
     'WebOSDPage::Create(',
     'cControl::Launch(',
     'videoPlayer->ResetVideo()',
+    'videoPlayer->SetMse(runtimeCommand.mse)',
     'VideoPlayer::SetVideoSize(',
 ):
     if required not in main_body:
@@ -162,5 +163,18 @@ for forbidden in ('param_url', 'WebApp-Url-v1.0', 'StartApplication('):
         raise SystemExit(
             f'private runtime service unexpectedly exposes legacy token: {forbidden}'
         )
+
+for method, end, tokens in (
+    ("ProcessOsdFrame", "VdrPluginWebIf *VdrPluginWebCloneFactory::getHandler", ("suiteOwnsBrowser()", "ApplyQoiPatch(", "ApplyBgraPatch(")),
+    ("ProcessOsdShm", "static std::mutex switchMutex", ("suiteOwnsBrowser()", "drawShmFrame(input, nullptr, true)")),
+    ("ProcessTSPacket", "bool VdrPluginWebServer::StartVideo", ("AppendTs(", "suiteOwnsBrowser()")),
+):
+    start = web.index("bool VdrPluginWebServer::" + method + "(")
+    body = web[start:web.index(end, start)]
+    for token in tokens:
+        if token not in body:
+            raise SystemExit(f"{method}: missing remote-session path: {token}")
+if "VdrSuiteHbbtvPresentationStore::ApplyBgraPatch(" not in osd[osd.index("bool WebOSDPage::drawShmFrame("):osd.index("bool WebOSDPage::drawImageQOI(")]:
+    raise SystemExit("shared memory capture is not wired to the presentation store")
 
 print("RESULT=VDRSUITE_HBBTV_RUNTIME_PROVIDER_SURFACE_PASS")
