@@ -1,3 +1,54 @@
+vdr-plugin-web (0.0.1+git20261210-1yavdr1+vdrsuite7) unstable; urgency=medium
+
+  * Isolate Suite HbbTV video geometry and playback callbacks from the
+    physical VDR output, including late callbacks after remote close.
+  * Execute remote launch and close on the main thread without native OSD.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Thu, 10 Dec 2026 16:00:00 +0100
+
+vdr-plugin-web (0.0.1+git20261210-1yavdr1+vdrsuite6) unstable; urgency=medium
+
+  * Integrate upstream through 9793ee3 while preserving the current Suite
+    runtime, presentation v2, frame events and media backpressure.
+  * Avoid drawing a second volume bar on HbbTV video controls (677327a).
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Thu, 10 Dec 2026 09:00:00 +0100
+
+vdr-plugin-web (0.0.1+git20261204-160-4c530c7-1yavdr1+vdrsuite5) unstable; urgency=medium
+
+  * Version the actual VDR-Suite fork snapshot 4c530c7 (2026-12-04,
+    first-parent revision 160) rather than the older upstream base, so
+    APT selects the daily fork over the observed 2026-11-30 yaVDR build.
+  * Keep the upstream base and integration history in earlier entries;
+    this is a packaging-only change, not a new upstream merge.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Mon, 07 Dec 2026 16:57:00 +0000
+
+vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite4) unstable; urgency=medium
+
+  * Apply bounded backpressure to the Suite HbbTV media producer instead of
+    immediately failing a full native socket queue.
+  * Distinguish native queue congestion and socket transport failures.
+  * Cover slow-consumer drain and cancellation during stop.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Fri, 04 Dec 2026 22:00:00 +0100
+
+vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite3) unstable; urgency=medium
+
+  * Default new HbbTV installations to Full HD graphics.
+  * Capture batched raw/QOI and shared-memory OSD updates for Suite presentation.
+  * Select the installed system Thrift diagnostics API at compile time.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Sat, 28 Nov 2026 17:43:00 +0100
+
+vdr-plugin-web (0.0.1+git20261126-b621852-1yavdr1+vdrsuite2) unstable; urgency=medium
+
+  * Sync HbbTV channel switching and video lifecycle fixes through upstream b6218529.
+  * Restore VDR-Suite presentation v2 and event-driven QOI patch updates.
+  * Preserve Discovery, Runtime, Media and matching Thrift interfaces.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Sat, 28 Nov 2026 10:35:00 +0100
+
 vdr-plugin-web (0.0.1+git20260827-111-34ded50-1yavdr1+vdrsuite1) unstable; urgency=medium
 
   * Preserve Seahawk Debian packaging and original patches.
