@@ -150,6 +150,19 @@ for required in (
             f'MainMenuAction reset ownership missing: {required}'
         )
 
+# Remote launch/close must not create native controls, invoke CallPlugin or
+# change the physical video plane. Native reset remains in MainMenuAction.
+hook_start = web.index('void cPluginWeb::MainThreadHook()')
+hook_end = web.index('cString cPluginWeb::Active()', hook_start)
+hook = web[hook_start:hook_end]
+for required in ('takeVdrSuiteHbbtvUiCommand(true)', 'VdrSuiteHbbtvUiCommandType::Launch',
+                 'VdrSuiteHbbtvUiCommandType::FinalizeClose', 'suiteBrowserDetached = true;'):
+    assert required in hook, required
+for forbidden in ('WebOSDPage::Create(', 'cControl::Launch(', 'VideoPlayer::SetVideoSize(',
+                  'VideoPlayer::setVideoFullscreen(', 'cRemote::CallPlugin('):
+    assert forbidden not in hook, forbidden
+assert 'takeVdrSuiteHbbtvUiCommand(false)' in main_body
+
 # The upstream releasePlayer helper performs the actual control shutdown.
 # Assert its ownership transfer instead of demanding shutdown in the UI
 # dispatcher itself (which could cause a second shutdown).

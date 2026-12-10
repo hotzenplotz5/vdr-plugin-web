@@ -1,3 +1,11 @@
+vdr-plugin-web (0.0.1+git20261210-1yavdr1+vdrsuite7) unstable; urgency=medium
+
+  * Isolate Suite HbbTV video geometry and playback callbacks from the
+    physical VDR output, including late callbacks after remote close.
+  * Execute remote launch and close on the main thread without native OSD.
+
+ -- hotzenplotz5 <hotzenplotz5@gmx.de>  Thu, 10 Dec 2026 16:00:00 +0100
+
 vdr-plugin-web (0.0.1+git20261210-1yavdr1+vdrsuite6) unstable; urgency=medium
 
   * Integrate upstream through 9793ee3 while preserving the current Suite

@@ -40,12 +40,15 @@ void createTSFileName() { ++saves; }
 bool MakeDirs(const char*, bool) { return true; }
 std::recursive_mutex playerMutex;
 std::unique_ptr<VdrSuiteHbbtvRuntimeService> vdrSuiteHbbtvRuntimeService;
+std::atomic<bool> suiteBrowserDetached{false};
+int scales = 0, fullscreens = 0;
 std::string videoInfo;
 std::atomic<bool> videoWindowClosed{false};
 int lastVideoX = 0, lastVideoY = 0, lastVideoWidth = 0, lastVideoHeight = 0;
 struct VideoPlayer {
     void SetMse(bool) {}
-    static void SetVideoSize(int, int, int, int) {}
+    static void SetVideoSize(int, int, int, int) { ++scales; }
+    static void setVideoFullscreen() { ++fullscreens; }
 };
 VideoPlayer* videoPlayer = nullptr;
 void releasePlayer() { delete videoPlayer; videoPlayer = nullptr; }
@@ -79,8 +82,12 @@ struct VdrPluginWebServer {
     bool StartVideo(const StartVideoType&);
     bool IsWebActive();
     bool VideoSize(const VideoSizeType&);
+    bool VideoFullscreen();
 };
 '''
+source += function('bool suiteOwnsBrowser()') + '\n'
+source += function('bool nativeOutputBlocked()') + '\n'
+source += function('bool VdrPluginWebServer::VideoFullscreen()') + '\n'
 source += function('bool VdrPluginWebServer::StartVideo(') + '\n'
 source += function('bool VdrPluginWebServer::IsWebActive()') + '\n'
 source += function('bool VdrPluginWebServer::VideoSize(') + '\n'
@@ -113,8 +120,13 @@ int main() {
     VdrSuiteHbbtvMediaStore::BeginSession("input-regression");
     // The local OSD has closed, but Suite still owns this application.
     videoWindowClosed = true;
+    suiteBrowserDetached = true;
     assert(server.VideoSize({10, 20, 320, 180}));
-    assert(lastVideoWidth == 320);
+    assert(lastVideoWidth == 0 && scales == 0);
+    assert(server.VideoFullscreen());
+    assert(fullscreens == 0);
+    assert(server.VideoSize({10, 20, 320, 180}));
+    assert(scales == 0);
     for (bool capture : {false, true}) {
         saveTS = capture;
         assert(server.StartVideo({"h264"}));
@@ -137,8 +149,16 @@ int main() {
     VdrSuiteHbbtvMediaStore::EndSession("input-regression");
     vdrSuiteHbbtvRuntimeService.reset();
     assert(server.VideoSize({1, 2, 3, 4}));
-    assert(lastVideoWidth == 320); // native stale window ignored
+    assert(lastVideoWidth == 0 && scales == 0);
+    assert(server.VideoFullscreen());
+    assert(fullscreens == 0); // late remote callback ignored
+    assert(!server.StartVideo({"late remote"}));
+    suiteBrowserDetached = false; // native acquisition
     videoWindowClosed = false;
+    assert(server.VideoSize({10, 20, 320, 180}));
+    assert(lastVideoWidth == 320 && scales == 1);
+    assert(server.VideoFullscreen());
+    assert(lastVideoWidth == 0 && fullscreens == 1);
     // Ordinary native playback must still be reachable without Suite ownership.
     saveTS = false;
     headless = false;
