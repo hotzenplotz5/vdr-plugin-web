@@ -4,8 +4,8 @@ The VDR-Suite HbbTV implementation is **already included in the current Git
 `main` tree**. There are two intentionally different source modes:
 
 1. **Direct Git checkout** (future Daily branch source): `debian/patches/series`
-   applies only Seahawk's `enable_fastscale.patch` and
-   `fix_thrift-services_ftbs.patch`. The historical HbbTV patches **must
+   applies only Seahawk's `enable_fastscale.patch`. The system Thrift API is
+   selected by the Makefile compiler probe. The historical HbbTV patches **must
    not** be applied again, because all HbbTV files are present already.
 2. **Pinned Seahawk source reconstruction**: `prepare-source.sh` downloads
    the **unchanged**, SHA-256-pinned historical Seahawk upstream and Debian

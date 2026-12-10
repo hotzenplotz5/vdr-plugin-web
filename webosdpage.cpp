@@ -532,7 +532,7 @@ void WebOSDPage::ReleaseShm() {
     }
 }
 
-bool WebOSDPage::drawShmFrame(const pluginweb::ProcessOsdShmType &frame, WebOSDPage *page, bool capture) {
+bool WebOSDPage::drawShmFrame(const pluginweb::ProcessOsdShmType &frame) {
     std::lock_guard<std::recursive_mutex> lock(pixmap_mutex);
 
     size_t size = (size_t) frame.render_width * frame.render_height * 4;
@@ -579,7 +579,6 @@ bool WebOSDPage::drawShmFrame(const pluginweb::ProcessOsdShmType &frame, WebOSDP
 
     cTimeMs drawTime;
     size_t bytes = 0;
-    bool ok = true;
     std::vector<uint8_t> region;
 
     for (const auto &r : frame.rects) {
@@ -594,26 +593,21 @@ bool WebOSDPage::drawShmFrame(const pluginweb::ProcessOsdShmType &frame, WebOSDP
         }
         bytes += region.size();
 
-        if (capture) {
-            ok &= VdrSuiteHbbtvPresentationStore::ApplyBgraPatch(
-                region.data(), frame.render_width, frame.render_height, r.x, r.y, r.width, r.height);
-        } else if (page != nullptr) {
-            page->scaleAndPaint(region.data(), frame.render_width, frame.render_height, r.x, r.y, r.width, r.height, false);
-        }
+        scaleAndPaint(region.data(), frame.render_width, frame.render_height, r.x, r.y, r.width, r.height, false);
     }
 
     uint64_t draw = drawTime.Elapsed();
     cTimeMs flushTime;
 
-    if (page != nullptr && page->osd != nullptr) {
-        page->osd->Flush();
+    if (osd != nullptr) {
+        osd->Flush();
     }
 
-    if (measureOsd && page != nullptr) {
+    if (measureOsd) {
         measureFrame((int) frame.rects.size(), bytes, draw, flushTime.Elapsed());
     }
 
-    return ok;
+    return true;
 }
 
 bool WebOSDPage::drawImageQOI(const std::string qoibuffer, const int render_width, const int render_height, const int x, const int y) {

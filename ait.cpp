@@ -159,26 +159,13 @@ cAIT::cAIT(const u_char *Data, u_short Pid) : SI::AIT(Data, true) {
             }
 
             const cString currentChannelId = currentChannel->GetChannelID().ToString();
-
             VdrSuiteHbbtvDiscoveryStore::Upsert(
                 *currentChannelId,
                 static_cast<uint32_t>(aitApp.getApplicationId()),
                 static_cast<uint8_t>(aitApp.getControlCode()),
                 static_cast<uint8_t>(ApplPriority),
-                nameBuffer,
-                URLBaseBuffer,
-                URLLocBuffer,
-                URLExtBuffer);
-
-            const char* buffer = toHbbtvJson(
-                *currentChannelId,
-                currentChannel->Name(),
-                aitApp.getApplicationId(),
-                aitApp.getControlCode(),
-                nameBuffer,
-                URLBaseBuffer,
-                URLLocBuffer,
-                URLExtBuffer);
+                nameBuffer, URLBaseBuffer, URLLocBuffer, URLExtBuffer);
+            const char* buffer = toHbbtvJson(currentChannel->GetChannelID().ToString(), currentChannel->Name(), aitApp.getApplicationId(), aitApp.getControlCode(), nameBuffer, URLBaseBuffer, URLLocBuffer, URLExtBuffer);
             json = buffer;
             free((void *) buffer);
         }

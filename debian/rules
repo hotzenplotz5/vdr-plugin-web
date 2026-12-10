@@ -1,8 +1,8 @@
 #!/usr/bin/make -f
 
-export USE_THRIFT_PKGCONFIG = 1
-
 #DH_VERBOSE=1
+
+export USE_THRIFT_PKGCONFIG = 1
 
 PLG_PACKAGE = $(filter-out %-dbg, $(shell dh_listpackages))
 DBG_PACKAGE = $(filter %-dbg, $(shell dh_listpackages))

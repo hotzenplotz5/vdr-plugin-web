@@ -302,8 +302,9 @@ void cHbbtvDeviceStatus::Switch(int channelNumber, const cDevice *vdrDevice) {
 
          sid = channel->Sid();
          lastPresentEventId = 0;
-         // The pre-switch notification has no target channel; publish only the actual switch.
-         VdrSuiteHbbtvDiscoveryStore::BeginChannel(*channel->GetChannelID().ToString());
+
+         VdrSuiteHbbtvDiscoveryStore::BeginChannel(
+             *channel->GetChannelID().ToString());
 
          const char* buffer = toChannelJson(channel);
          json = buffer;
@@ -360,9 +361,8 @@ void cHbbtvDeviceStatus::SetVolume(int Volume, bool Absolute) {
    // another thread may delete the page (releasePlayer)
    std::lock_guard<std::recursive_mutex> lock(pixmap_mutex);
    WebOSDPage* page = WebOSDPage::Get();
-
-   // VDR shows the volume of the skin, unless a menu is open. Only the page of the
-   // application is such a menu, the page of a video is a control.
+   // VDR shows the skin volume unless an application menu is open.
+   // A video page is a control, so don't draw a second volume bar.
    if (page && page->getCurrentOsdMode() == OSD)
        page->DrawVolume(volume);
 }

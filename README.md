@@ -79,7 +79,7 @@ VDR uses the red key itself. To start HbbTV with a key, map it to the plugin in
 ### Display
 | Setup entry             | Default         | Description |
 |-------------------------|-----------------|-------------|
-| Browser resolution      | browser default | Size of the page rendered by the browser. 1280x720 is the native size of HbbTV applications and the fastest one. Use it together with scaling by the output device. |
+| Browser resolution      | 1920x1080 | Full HD graphics plane by default (existing saved settings are preserved). 1280x720 is available as a lower-load option. |
 | Scale by output device  | command line -f | Only if built with `ENABLE_FAST_SCALE=1`. Scales the OSD of the browser with the output device (e.g. by the GPU) instead of GraphicsMagick. |
 | Browser frame rate      | browser default | Frame rate of the browser (25, 30, 50, 60). A higher rate reacts faster to keys, but needs more CPU. |
 

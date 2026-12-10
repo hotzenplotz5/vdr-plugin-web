@@ -97,7 +97,7 @@ public:
     bool drawFrame(const pluginweb::ProcessOsdFrameType &frame);
 
     // the regions of the frame in shared memory, false: the memory can't be read
-    static bool drawShmFrame(const pluginweb::ProcessOsdShmType &frame, WebOSDPage *page, bool capture = false);
+    bool drawShmFrame(const pluginweb::ProcessOsdShmType &frame);
 
     // the mapping of the shared memory, at the end of the plugin
     static void ReleaseShm();

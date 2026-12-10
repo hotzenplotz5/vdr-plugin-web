@@ -7,11 +7,13 @@
  */
 
 #include <getopt.h>
+#include <unistd.h>
 #include <vdr/plugin.h>
 #include <vdr/remote.h>
 #include <vdr/tools.h>
 #include <vdr/videodir.h>
 #include <Magick++.h>
+#include <chrono>
 #include <mutex>
 #include <condition_variable>
 #include <chrono>
@@ -29,6 +31,7 @@
 #include "service/vdrsuite_hbbtv_discovery_service.h"
 #include "service/vdrsuite_hbbtv_runtime_service.h"
 #include "service/vdrsuite_hbbtv_presentation_service.h"
+#include "service/vdrsuite_hbbtv_frame_capture.h"
 #include "service/vdrsuite_hbbtv_media_service.h"
 #include "dummyosd.h"
 #include "debuglog.h"
@@ -36,6 +39,11 @@
 #include "setup.h"
 #include "streamevent.h"
 #include "downloadmenu.h"
+
+void VdrSuiteHbbtvPublishPresentationChanged(VdrWebHbbtvPresentationChangedV1& event) {
+    (void)cPluginManager::CallFirstService(
+        VDRWEB_SERVICE_HBBTV_PRESENTATION_CHANGED_V1, &event);
+}
 
 #define TSDIR  "%s/web/%s/%4d-%02d-%02d.%02d.%02d.%d-%d.rec"
 
@@ -96,7 +104,7 @@ bool queueVdrSuiteHbbtvUiCommand(
     const std::string& sessionId,
     const std::string& channelId = {},
     const std::string& queuedVideoInfo = {},
-    bool mse = false)
+    bool queuedMse = false)
 {
     {
         std::lock_guard<std::mutex> lock(vdrSuiteHbbtvUiMutex);
@@ -107,7 +115,7 @@ bool queueVdrSuiteHbbtvUiCommand(
         vdrSuiteHbbtvUiCommand.sessionId = sessionId;
         vdrSuiteHbbtvUiCommand.channelId = channelId;
         vdrSuiteHbbtvUiCommand.videoInfo = queuedVideoInfo;
-        vdrSuiteHbbtvUiCommand.mse = mse;
+        vdrSuiteHbbtvUiCommand.mse = queuedMse;
     }
 
     cRemote::CallPlugin("web");
@@ -126,12 +134,6 @@ void clearVdrSuiteHbbtvUiCommand()
 {
     std::lock_guard<std::mutex> lock(vdrSuiteHbbtvUiMutex);
     vdrSuiteHbbtvUiCommand = {};
-}
-
-bool suiteOwnsBrowser()
-{
-    return vdrSuiteHbbtvRuntimeService != nullptr &&
-        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive();
 }
 
 std::uint64_t monotonicMilliseconds()
@@ -290,6 +292,8 @@ void VdrPluginWebServer::ping() {
 }
 
 bool VdrPluginWebServer::ProcessOsdUpdate(const ProcessOsdUpdateType &input) {
+    DEBUGLOG("[vdrweb] VdrPluginWebServer::ProcessOsdUpdate");
+
     if (vdrSuiteHbbtvRuntimeService != nullptr &&
         vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
         const std::uint64_t expected =
@@ -302,7 +306,6 @@ bool VdrPluginWebServer::ProcessOsdUpdate(const ProcessOsdUpdateType &input) {
             input.disp_width, input.disp_height, input.x, input.y,
             input.width, input.height);
     }
-    DEBUGLOG("[vdrweb] VdrPluginWebServer::ProcessOsdUpdate");
 
     VideoPlayer::SetBrowserSize(input.disp_width, input.disp_height);
 
@@ -325,13 +328,14 @@ bool VdrPluginWebServer::ProcessOsdUpdate(const ProcessOsdUpdateType &input) {
 }
 
 bool VdrPluginWebServer::ProcessOsdUpdateQOI(const ProcessOsdUpdateQOIType &input) {
+    DEBUGLOG("[vdrweb] VdrPluginWebServer::ProcessOsdUpdateQOI");
+
     if (vdrSuiteHbbtvRuntimeService != nullptr &&
         vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
         return VdrSuiteHbbtvPresentationStore::ApplyQoiPatch(
             input.image_data, input.render_width, input.render_height,
             input.x, input.y);
     }
-    DEBUGLOG("[vdrweb] VdrPluginWebServer::ProcessOsdUpdateQOI");
 
     VideoPlayer::SetBrowserSize(input.render_width, input.render_height);
 
@@ -354,9 +358,11 @@ bool VdrPluginWebServer::ProcessOsdUpdateQOI(const ProcessOsdUpdateQOIType &inpu
 }
 
 bool VdrPluginWebServer::ProcessTSPacket(const ProcessTSPacketType &input) {
-    VdrSuiteHbbtvMediaStore::AppendTs(
-        reinterpret_cast<const std::uint8_t *>(input.ts.data()), input.ts.size());
     // DEBUGLOG("VdrPluginWebServer::ProcessTSPacket");
+
+    VdrSuiteHbbtvMediaStore::AppendTs(
+        reinterpret_cast<const std::uint8_t *>(input.ts.data()),
+        input.ts.size());
 
     if (saveTS) {
         FILE* f = fopen(currentTSFilename, "a");
@@ -365,9 +371,6 @@ bool VdrPluginWebServer::ProcessTSPacket(const ProcessTSPacketType &input) {
             fclose(f);
         }
     }
-
-    if (suiteOwnsBrowser())
-        return true;
 
     std::lock_guard<std::recursive_mutex> lock(playerMutex);
 
@@ -390,6 +393,8 @@ bool VdrPluginWebServer::ProcessTSPacket(const ProcessTSPacketType &input) {
 }
 
 bool VdrPluginWebServer::StartVideo(const StartVideoType &input) {
+    dsyslog("[vdrweb] StartVideo received");
+
     if (!VdrSuiteHbbtvMediaStore::BeginVideo(input.videoInfo)) {
         dsyslog("[vdrweb] VDR-Suite HbbTV media source unavailable");
     }
@@ -405,7 +410,6 @@ bool VdrPluginWebServer::StartVideo(const StartVideoType &input) {
         }
         return true;
     }
-    dsyslog("[vdrweb] StartVideo received");
 
     std::lock_guard<std::recursive_mutex> lock(playerMutex);
 
@@ -441,21 +445,17 @@ bool VdrPluginWebServer::StartVideo(const StartVideoType &input) {
 }
 
 bool VdrPluginWebServer::StopVideo() {
-    VdrSuiteHbbtvMediaStore::StopVideo();
-    if (suiteOwnsBrowser())
-        return true;
     dsyslog("[vdrweb] StopVideo received");
 
+    VdrSuiteHbbtvMediaStore::StopVideo();
     stopVideo();
     return true;
 }
 
 bool VdrPluginWebServer::PauseVideo() {
-    VdrSuiteHbbtvMediaStore::PauseVideo();
-    if (suiteOwnsBrowser())
-        return true;
     dsyslog("[vdrweb] PauseVideo received");
 
+    VdrSuiteHbbtvMediaStore::PauseVideo();
     std::lock_guard<std::recursive_mutex> lock(playerMutex);
 
     if (videoPlayer != nullptr) {
@@ -466,11 +466,9 @@ bool VdrPluginWebServer::PauseVideo() {
 }
 
 bool VdrPluginWebServer::ResumeVideo() {
-    VdrSuiteHbbtvMediaStore::ResumeVideo();
-    if (suiteOwnsBrowser())
-        return true;
     dsyslog("[vdrweb] ResumeVideo received");
 
+    VdrSuiteHbbtvMediaStore::ResumeVideo();
     std::lock_guard<std::recursive_mutex> lock(playerMutex);
 
     if (videoPlayer != nullptr) {
@@ -513,13 +511,12 @@ void CloseVideoWindow() {
 }
 
 bool VdrPluginWebServer::VideoSize(const VideoSizeType &input) {
-    VdrSuiteHbbtvMediaStore::SetVideoSize(input.x, input.y, input.w, input.h);
-    if (suiteOwnsBrowser())
-        return true;
     dsyslog("[vdrweb] Incoming request /VideoSize with x %d, y %d, width %d, height %d", input.x, input.y, input.w, input.h);
 
     // the browser may still send the window after the application has been closed
-    if (videoWindowClosed) {
+    // A Suite-owned application can outlive the local VDR OSD.
+    if (videoWindowClosed && !(vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive())) {
         dsyslog("[vdrweb] VideoSize ignored, the application is closed");
         return true;
     }
@@ -529,44 +526,56 @@ bool VdrPluginWebServer::VideoSize(const VideoSizeType &input) {
     lastVideoWidth = input.w;
     lastVideoHeight = input.h;
 
+    VdrSuiteHbbtvMediaStore::SetVideoSize(
+        input.x, input.y, input.w, input.h);
     VideoPlayer::SetVideoSize(lastVideoX, lastVideoY, lastVideoWidth, lastVideoHeight);
 
     return true;
 }
 
 bool VdrPluginWebServer::VideoFullscreen() {
-    VdrSuiteHbbtvMediaStore::SetVideoFullscreen();
-    if (suiteOwnsBrowser())
-        return true;
     dsyslog("[vdrweb] VideoFullscreen received");
 
     lastVideoX = lastVideoY = lastVideoWidth = lastVideoHeight = 0;
+    VdrSuiteHbbtvMediaStore::SetVideoFullscreen();
     VideoPlayer::setVideoFullscreen();
 
     return true;
 }
 
 bool VdrPluginWebServer::ResetVideo(const ResetVideoType &input) {
-    dsyslog("[vdrweb] ResetVideo received: Coords x=%d, y=%d, w=%d, h=%d", lastVideoX, lastVideoY, lastVideoWidth, lastVideoHeight);
+    dsyslog(
+        "[vdrweb] ResetVideo received: Coords x=%d, y=%d, w=%d, h=%d",
+        lastVideoX,
+        lastVideoY,
+        lastVideoWidth,
+        lastVideoHeight);
 
-    if (!VdrSuiteHbbtvMediaStore::ResetVideo(input.videoInfo))
+    if (!VdrSuiteHbbtvMediaStore::ResetVideo(input.videoInfo)) {
         dsyslog("[vdrweb] VDR-Suite HbbTV media reset unavailable");
+    }
 
     if (saveTS) {
-        // create directory if necessary
         createTSFileName();
         if (!MakeDirs(currentTSDir, true)) {
-            esyslog("[vdrweb]: can't create directory %s", currentTSDir);
+            esyslog(
+                "[vdrweb]: can't create directory %s",
+                currentTSDir);
         }
     }
 
-    // Remote sessions have their own TS consumer; native resets stay on VDR's main thread.
-    if (suiteOwnsBrowser())
-        return true;
+    if (!queueVdrSuiteHbbtvUiCommand(
+            VdrSuiteHbbtvUiCommandType::ResetPlayer,
+            {},
+            {},
+            input.videoInfo,
+            input.mse))
+    {
+        dsyslog(
+            "[vdrweb] VDR-Suite HbbTV player reset queue busy; "
+            "native player reset skipped");
+    }
 
-    if (!queueVdrSuiteHbbtvUiCommand(VdrSuiteHbbtvUiCommandType::ResetPlayer,
-            {}, {}, input.videoInfo, input.mse))
-        dsyslog("[vdrweb] VDR-Suite HbbTV player reset queue busy; native player reset skipped");
     return true;
 }
 
@@ -580,10 +589,11 @@ bool VdrPluginWebServer::SelectAudioTrack(const SelectAudioTrackType &input) {
 }
 
 bool VdrPluginWebServer::IsWebActive() {
-    if (suiteOwnsBrowser())
+    if (vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive())
         return true;
     std::lock_guard<std::recursive_mutex> lock(playerMutex);
-    // REOPEN: the page of the application is shown again after a video (stopVideo)
+    // REOPEN keeps the application alive between player and OSD.
     return (WebOSDPage::Get() != nullptr) || (videoPlayer != nullptr) || nextOsdCommand == REOPEN;
 }
 
@@ -611,8 +621,13 @@ bool VdrPluginWebServer::OsdEmpty(const OsdEmptyType &input) {
 }
 
 bool VdrPluginWebServer::ProcessOsdShm(const ProcessOsdShmType &input) {
-    if (suiteOwnsBrowser())
-        return WebOSDPage::drawShmFrame(input, nullptr, true);
+    // A Suite-owned browser session can outlive the native VDR OSD.
+    // Publish the complete dirty-region batch without depending on a page.
+    if (vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
+        return VdrSuiteHbbtvFrameCapture::CaptureShmFrame(input);
+    }
+
     VideoPlayer::SetBrowserSize(input.render_width, input.render_height);
 
     // the page must not be deleted while drawing
@@ -626,7 +641,7 @@ bool VdrPluginWebServer::ProcessOsdShm(const ProcessOsdShmType &input) {
     }
     missingPageLogged = false;
 
-    return WebOSDPage::drawShmFrame(input, page);
+    return page->drawShmFrame(input);
 }
 
 // setChannel() of an application: VDR switches the channel in the main thread
@@ -714,27 +729,13 @@ bool VdrPluginWebServer::StreamEventFilter(const StreamEventFilterType &input) {
 }
 
 bool VdrPluginWebServer::ProcessOsdFrame(const ProcessOsdFrameType &input) {
-    if (suiteOwnsBrowser()) {
-        bool ok = true;
-        for (const auto& rect : input.rects) {
-            if (input.qoi) {
-                ok &= VdrSuiteHbbtvPresentationStore::ApplyQoiPatch(
-                    rect.data, input.render_width, input.render_height, rect.x, rect.y);
-            } else {
-                const auto expected = std::uint64_t(rect.width > 0 ? rect.width : 0) *
-                    std::uint64_t(rect.height > 0 ? rect.height : 0) * 4U;
-                if (expected != rect.data.size()) {
-                    ok = false;
-                    continue;
-                }
-                ok &= VdrSuiteHbbtvPresentationStore::ApplyBgraPatch(
-                    reinterpret_cast<const std::uint8_t*>(rect.data.data()),
-                    input.render_width, input.render_height, rect.x, rect.y,
-                    rect.width, rect.height);
-            }
-        }
-        return ok;
+    // A Suite-owned browser session can outlive the native VDR OSD.
+    // Publish the complete dirty-region batch without depending on a page.
+    if (vdrSuiteHbbtvRuntimeService != nullptr &&
+        vdrSuiteHbbtvRuntimeService->KeepsBrowserAlive()) {
+        return VdrSuiteHbbtvFrameCapture::CaptureFrame(input);
     }
+
     VideoPlayer::SetBrowserSize(input.render_width, input.render_height);
 
     // the page must not be deleted while drawing
@@ -909,8 +910,11 @@ bool cPluginWeb::ProcessArgs(int argc, char *argv[]) {
 
     if (configFilename.empty()) {
         // set default
-        isyslog("[vdrweb] Using default config file /etc/vdr/socket.ini");
-        configFilename = "/etc/vdr/socket.ini";
+        // The package and the other two components use sockets.ini.
+        // Keep the older singular path for unmanaged installations.
+        configFilename = access("/etc/vdr/sockets.ini", R_OK) == 0
+            ? "/etc/vdr/sockets.ini" : "/etc/vdr/socket.ini";
+        isyslog("[vdrweb] Using default config file %s", configFilename.c_str());
     }
 
     if (!readConfiguration(configFilename.c_str())) {
@@ -935,6 +939,10 @@ bool cPluginWeb::Start() {
 
     isyslog("[vdrweb] Start hbbtv url collector");
     hbbtvDeviceStatus = new cHbbtvDeviceStatus();
+
+    isyslog("[vdrweb] Start Thrift Server on %s:%d", vdrIp.c_str(), vdrPort);
+    std::thread t1(startServer);
+    t1.detach();
 
     browserClient = new BrowserClient(browserIp, browserPort);
     transcoderClient = std::make_shared<TranscoderClient>(transcoderIp, transcoderPort);
@@ -996,10 +1004,6 @@ bool cPluginWeb::Start() {
         std::make_unique<VdrSuiteHbbtvRuntimeService>(
             std::move(runtimeHooks));
 
-    isyslog("[vdrweb] Start Thrift Server on %s:%d", vdrIp.c_str(), vdrPort);
-    std::thread t1(startServer);
-    t1.detach();
-
     regularWorker = std::make_unique<cRegularWorker>();
     regularWorker->Start();
 
@@ -1009,19 +1013,18 @@ bool cPluginWeb::Start() {
 void cPluginWeb::Stop() {
     // first everything that uses the clients, then the clients
     thriftServer->stop();
+    VdrSuiteHbbtvPresentationStore::EndSession();
+    VdrSuiteHbbtvMediaStore::EndSession();
+    vdrSuiteHbbtvRuntimeService.reset();
+    clearVdrSuiteHbbtvUiCommand();
     regularWorker->Stop();
-    // first the switch worker of the device status, it uses the stream events
+    // Stop the switch worker before shutting down stream events.
     delete hbbtvDeviceStatus;
     hbbtvDeviceStatus = nullptr;
 
     StreamEventsShutdown();
     StopDownloadWatcher();
     WebOSDPage::ReleaseShm();
-
-    VdrSuiteHbbtvPresentationStore::EndSession();
-    VdrSuiteHbbtvMediaStore::EndSession();
-    vdrSuiteHbbtvRuntimeService.reset();
-    clearVdrSuiteHbbtvUiCommand();
 
     BrowserClient *client = browserClient;
     browserClient = nullptr;
@@ -1211,6 +1214,8 @@ cOsdObject *cPluginWeb::MainMenuAction() {
             }
             videoPlayer->SetMse(runtimeCommand.mse);
             VideoPlayer::SetVideoSize(lastVideoX, lastVideoY, lastVideoWidth, lastVideoHeight);
+        } else {
+            esyslog("[vdrweb] Main-thread ResetVideo called, but videoPlayer is null");
         }
         videoInfo = runtimeCommand.videoInfo;
         return nullptr;
@@ -1243,10 +1248,9 @@ cOsdObject *cPluginWeb::MainMenuAction() {
             videoWindowClosed = false;
             closedVideoWindow = cRect::Null;
             SendRenderParameters();
+            page = WebOSDPage::Create(useOutputDeviceScale, OSD);
             launched = browserClient->RedButton(runtimeCommand.channelId);
-            if (launched) {
-                page = WebOSDPage::Create(useOutputDeviceScale, OSD);
-            } else {
+            if (!launched) {
                 VdrSuiteHbbtvPresentationStore::EndSession(
                     runtimeCommand.sessionId);
                 VdrSuiteHbbtvMediaStore::EndSession(
@@ -1267,8 +1271,7 @@ cOsdObject *cPluginWeb::MainMenuAction() {
         }
 
         if (!launched)
-            Skins.QueueMessage(mtInfo, browserClient != nullptr && browserClient->ping() ?
-                tr("No HbbTV application on this channel") : tr("Browser not available"));
+            Skins.QueueMessage(mtInfo, tr("Browser not available"));
 
         return page;
     }
@@ -1414,12 +1417,12 @@ bool cPluginWeb::Service(const char *Id, void *Data = nullptr) {
     }
 
     if (Id != nullptr &&
-        strcmp(Id, VDRWEB_SERVICE_HBBTV_PRESENTATION_V1) == 0) {
+        strcmp(Id, VDRWEB_SERVICE_HBBTV_PRESENTATION_V2) == 0) {
         if (Data == nullptr)
             return false;
 
         return VdrSuiteHbbtvPresentationStore::Read(
-            *static_cast<VdrWebHbbtvPresentationV1 *>(Data));
+            *static_cast<VdrWebHbbtvPresentationV2 *>(Data));
     }
 
     if (Id != nullptr &&
