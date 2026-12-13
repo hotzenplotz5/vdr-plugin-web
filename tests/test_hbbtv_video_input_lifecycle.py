@@ -98,7 +98,7 @@ int main() {
     WebOSDPage::current = &application;
     assert(!VdrSuiteHbbtvMediaStore::BeginVideo("no session"));
     const char* channel = "C-1-1051-10301";
-    VdrSuiteHbbtvDiscoveryStore::BeginChannel(channel);
+    VdrSuiteHbbtvDiscoveryStore::Background(channel, true);
     VdrSuiteHbbtvDiscoveryStore::Upsert(channel, 1, 1, 2,
         "HBBTV-Start", "https://example.invalid/", "start.html", "");
     VdrWebHbbtvDiscoveryV1 discovery{};
@@ -130,6 +130,8 @@ int main() {
     for (bool capture : {false, true}) {
         saveTS = capture;
         assert(server.StartVideo({"h264"}));
+        if (!capture) VdrSuiteHbbtvDiscoveryStore::Background(channel, false);
+        assert(VdrSuiteHbbtvDiscoveryStore::Active(channel));
         VdrWebHbbtvMediaV1 media{};
         media.structSize = sizeof(media);
         std::strcpy(media.sessionId, "input-regression");
@@ -148,6 +150,7 @@ int main() {
     assert(saves == 1);
     VdrSuiteHbbtvMediaStore::EndSession("input-regression");
     vdrSuiteHbbtvRuntimeService.reset();
+    assert(!VdrSuiteHbbtvDiscoveryStore::Active(channel));
     assert(server.VideoSize({1, 2, 3, 4}));
     assert(lastVideoWidth == 0 && scales == 0);
     assert(server.VideoFullscreen());

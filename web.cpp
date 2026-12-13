@@ -470,6 +470,8 @@ bool VdrPluginWebServer::StartVideo(const StartVideoType &input) {
     if (suiteBrowserDetached && !suiteOwnsBrowser())
         return false;
 
+    if (vdrSuiteHbbtvRuntimeService)
+        vdrSuiteHbbtvRuntimeService->RetainMediaChannel();
     if (!VdrSuiteHbbtvMediaStore::BeginVideo(input.videoInfo)) {
         dsyslog("[vdrweb] VDR-Suite HbbTV media source unavailable");
     }
@@ -640,6 +642,8 @@ bool VdrPluginWebServer::ResetVideo(const ResetVideoType &input) {
         lastVideoWidth,
         lastVideoHeight);
 
+    if (vdrSuiteHbbtvRuntimeService)
+        vdrSuiteHbbtvRuntimeService->RetainMediaChannel();
     if (!VdrSuiteHbbtvMediaStore::ResetVideo(input.videoInfo)) {
         dsyslog("[vdrweb] VDR-Suite HbbTV media reset unavailable");
     }

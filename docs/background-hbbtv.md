@@ -8,7 +8,8 @@ required. Live TV can still stream without the optional web plugin.
 Each receiver registers its VDR device and channel. PAT, PMT and AIT
 sections are read on that device, with no background OSD hint, native
 stream-event mapping or channel switch. Discovery retains the station
-until the last local or background reference ends. Only a validated
+until the last local, background or media reference ends. External playback
+releases the live tuner but retains the application descriptor through close. Only a validated
 launch publishes the station and applications to CEF. Local programme
 updates must not trigger CEF's channel-switch handler during that session.
 Native HbbTV and a second remote application compete for one browser.

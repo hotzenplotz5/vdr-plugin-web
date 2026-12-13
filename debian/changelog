@@ -1,6 +1,8 @@
 vdr-plugin-web (0.0.1+git20261210-1yavdr1+vdrsuite8) unstable; urgency=medium
 
   * Bind background AIT filters to independent SuiteBridge receivers.
+  * Retain the application descriptor during media playback without holding
+    the broadcast tuner.
   * Launch the selected service without redirecting local video or
     replacing a native HbbTV application.
 

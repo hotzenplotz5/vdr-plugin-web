@@ -46,7 +46,7 @@ struct VdrWebHbbtvApplicationV1 {
 struct VdrWebHbbtvDiscoveryV1 {
     uint32_t structSize;
 
-    // Request: expected current VDR channel id.
+    // Request: requested local or background channel id.
     char channelId[VDRWEB_HBBTV_CHANNEL_ID_MAX];
 
     // Response.
@@ -195,6 +195,17 @@ public:
         std::lock_guard<std::mutex> lock(data.mutex);
         if (attach) Acquire(data, id);
         else Release(data, id);
+    }
+
+    // External media replaces the broadcast player. Keep only the descriptor,
+    // never the tuner or filter, and never resurrect a discarded station.
+    static bool Retain(const std::string &id, uint64_t revision) {
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        auto it = data.channels.find(id);
+        if (it == data.channels.end() || it->second.revision != revision) return false;
+        ++it->second.receivers;
+        return true;
     }
 
     static bool Active(const std::string &id) {

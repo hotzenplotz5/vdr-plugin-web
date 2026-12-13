@@ -183,6 +183,10 @@ int main()
         VDRWEB_HBBTV_RUNTIME_RESULT_BUSY);
     assert(launchCount == 1);
 
+    runtime.RetainMediaChannel();
+    runtime.RetainMediaChannel();
+    VdrSuiteHbbtvDiscoveryStore::EndChannel();
+    assert(discoveryRevision(channel) == revision);
     auto inputUp = makeRequest(
         VDRWEB_HBBTV_RUNTIME_INPUT,
         "session-a",
@@ -235,7 +239,7 @@ int main()
         "second.html",
         "");
 
-    const std::uint64_t newerRevision = discoveryRevision(channel);
+    std::uint64_t newerRevision = discoveryRevision(channel);
     assert(newerRevision > revision);
 
     auto staleInput = makeRequest(
@@ -292,6 +296,13 @@ int main()
     assert(closedStatus.state == VDRWEB_HBBTV_RUNTIME_STATE_NONE);
     assert(!runtime.KeepsBrowserAlive());
 
+    assert(!VdrSuiteHbbtvDiscoveryStore::Active(channel));
+    VdrSuiteHbbtvDiscoveryStore::BeginChannel(channel);
+    VdrSuiteHbbtvDiscoveryStore::Upsert(channel, 1, 1, 2, "HBBTV-Start",
+        "https://example.invalid/", "start.html", "");
+    VdrSuiteHbbtvDiscoveryStore::Upsert(channel, 2, 2, 5, "Second application",
+        "https://example.invalid/", "second.html", "");
+    newerRevision = discoveryRevision(channel);
     auto afterClose = makeRequest(
         VDRWEB_HBBTV_RUNTIME_INPUT,
         "session-a",
