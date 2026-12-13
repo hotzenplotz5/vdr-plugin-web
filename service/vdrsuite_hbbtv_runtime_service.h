@@ -101,6 +101,7 @@ struct VdrSuiteHbbtvRuntimeHooks {
     std::function<VdrSuiteHbbtvRuntimeCloseConfirmation(const std::string&)>
         closeConfirmation;
     std::function<bool(const std::string&, const std::string&)> sendInput;
+    std::function<bool()> nativeBusy;
 };
 
 class VdrSuiteHbbtvRuntimeService final {
@@ -145,6 +146,14 @@ public:
             message.result = VDRWEB_HBBTV_RUNTIME_RESULT_INVALID_REQUEST;
             return true;
         }
+    }
+
+    bool CanLaunch(const std::string &session, const std::string &channel) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return active_.owned && active_.sessionId == session && active_.channelId == channel &&
+            active_.state == VDRWEB_HBBTV_RUNTIME_STATE_STARTING &&
+            currentDiscovery(channel, active_.descriptorRevision, active_.applicationId, true)
+                == VDRWEB_HBBTV_RUNTIME_RESULT_OK;
     }
 
     bool CompleteLaunch(const std::string& sessionId, bool success)
@@ -352,6 +361,11 @@ private:
             true);
         if (discoveryResult != VDRWEB_HBBTV_RUNTIME_RESULT_OK) {
             response.result = discoveryResult;
+            return true;
+        }
+
+        if (hooks_.nativeBusy && hooks_.nativeBusy()) {
+            response.result = VDRWEB_HBBTV_RUNTIME_RESULT_BUSY;
             return true;
         }
 

@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <string>
 #include <vdr/filter.h>
 #include <vdr/thread.h>
 
@@ -39,6 +40,9 @@ class cAitFilter : public cFilter
    private:
       cMutex mutex;
       cTimeMs timer;
+      const std::string channelId;
+      const int source, transponder, transportId;
+      const bool background;
       int patVersion;
       int pmtVersion;
       int sid;
@@ -47,7 +51,9 @@ class cAitFilter : public cFilter
    protected:
       virtual void Process(u_short Pid, u_char Tid, const u_char *Data, int Length);
    public:
-      cAitFilter(int Sid);
+      cAitFilter(const cChannel &channel, bool remote);
       virtual void SetStatus(bool On);
       void Trigger(int Sid = -1);
 };
+
+bool PublishHbbtvApplications(const std::string &id, const std::string &name);

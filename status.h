@@ -38,3 +38,7 @@ public:
    // called regularly, sends the channel again if the present programme changes
    void CheckProgramme();
 };
+
+// InsertChannel changes CEF playback. Serialize it with remote ownership.
+bool SelectBrowserChannel(const std::string &id, bool remote);
+void ReleaseBrowserChannel();

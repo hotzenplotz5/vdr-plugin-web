@@ -27,6 +27,8 @@
 #include "ini.h"
 #include "webosdpage.h"
 #include "status.h"
+#include "service/vdrsuite_hbbtv_receiver.h"
+#include <map>
 #include "videocontrol.h"
 #include "service/vdrsuite_hbbtv_discovery_service.h"
 #include "service/vdrsuite_hbbtv_runtime_service.h"
@@ -163,6 +165,54 @@ std::uint64_t monotonicMilliseconds()
             std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+}
+
+namespace {
+struct BackgroundAit {
+    cDevice *device;
+    std::string id;
+    std::unique_ptr<cAitFilter> filter;
+
+    ~BackgroundAit() {
+        if (filter) {
+            device->Detach(filter.get());
+            VdrSuiteHbbtvDiscoveryStore::Background(id, false);
+        }
+    }
+};
+
+std::mutex aitMutex;
+bool acceptingAit = false;
+std::map<const void *, BackgroundAit> backgroundAit;
+
+bool BindBackgroundAit(const VdrWebHbbtvReceiverV1 &request) {
+    if (request.size != sizeof(request) || !request.lease) return false;
+    std::lock_guard<std::mutex> lock(aitMutex);
+    if (!acceptingAit) return false;
+    if (request.deviceIndex == -1) {
+        backgroundAit.erase(request.lease);
+        return true;
+    }
+    auto *device = cDevice::GetDevice(request.deviceIndex);
+    if (!device || !std::memchr(request.channelId, 0, sizeof(request.channelId)) ||
+        backgroundAit.count(request.lease)) return false;
+    std::unique_ptr<cAitFilter> filter;
+    {
+        LOCK_CHANNELS_READ
+        auto *channel = Channels->GetByChannelID(tChannelID::FromString(request.channelId));
+        if (!channel || channel->GroupSep() || !device->IsTunedToTransponder(channel) ||
+            std::string(*channel->GetChannelID().ToString()) != request.channelId) return false;
+        filter.reset(new cAitFilter(*channel, true));
+    }
+    // Never hold the VDR channel lock across a section-handler operation.
+    auto &binding = backgroundAit[request.lease];
+    binding.device = device;
+    binding.id = request.channelId;
+    binding.filter = std::move(filter);
+    VdrSuiteHbbtvDiscoveryStore::Background(binding.id, true);
+    device->AttachFilter(binding.filter.get());
+    return true;
+}
 }
 
 enum OSD_COMMAND {
@@ -1002,7 +1052,15 @@ bool cPluginWeb::Start() {
     transcoderClient = std::make_shared<TranscoderClient>(transcoderIp, transcoderPort);
     StartDownloadWatcher();
 
+    {
+        std::lock_guard<std::mutex> lock(aitMutex);
+        acceptingAit = true;
+    }
     VdrSuiteHbbtvRuntimeHooks runtimeHooks;
+    runtimeHooks.nativeBusy = [] {
+        std::lock_guard<std::recursive_mutex> lock(playerMutex);
+        return WebOSDPage::IsOpen() || videoPlayer != nullptr;
+    };
     runtimeHooks.scheduleLaunch =
         [](const std::string& sessionId, const std::string& channelId) {
             return queueVdrSuiteHbbtvUiCommand(
@@ -1065,6 +1123,12 @@ bool cPluginWeb::Start() {
 }
 
 void cPluginWeb::Stop() {
+    {
+        std::lock_guard<std::mutex> lock(aitMutex);
+        acceptingAit = false;
+        backgroundAit.clear();
+    }
+    ReleaseBrowserChannel();
     // first everything that uses the clients, then the clients
     thriftServer->stop();
     VdrSuiteHbbtvPresentationStore::EndSession();
@@ -1113,24 +1177,12 @@ void cPluginWeb::MainThreadHook() {
         VdrSuiteHbbtvMediaStore::EndSession(
             runtimeCommand.sessionId);
 
+        ReleaseBrowserChannel();
         // No local OSD was created and no physical video size was changed.
         return;
     }
 
     if (runtimeCommand.type == VdrSuiteHbbtvUiCommandType::Launch) {
-        std::string currentChannelId;
-        {
-            LOCK_CHANNELS_READ
-            const cChannel *currentChannel =
-                Channels->GetByNumber(cDevice::CurrentChannel());
-            if (currentChannel != nullptr) {
-                const cString channelId =
-                    currentChannel->GetChannelID().ToString();
-                if (*channelId != nullptr)
-                    currentChannelId = *channelId;
-            }
-        }
-
         bool launched = false;
         // One CEF instance: do not displace a running native application.
         bool nativeBusy;
@@ -1140,17 +1192,19 @@ void cPluginWeb::MainThreadHook() {
                 nextOsdCommand == REOPEN;
         }
 
-        if (!runtimeCommand.channelId.empty() &&
-            currentChannelId == runtimeCommand.channelId &&
-            browserClient != nullptr && !nativeBusy) {
+        if (!nativeBusy && browserClient && vdrSuiteHbbtvRuntimeService &&
+            vdrSuiteHbbtvRuntimeService->CanLaunch(runtimeCommand.sessionId, runtimeCommand.channelId)) {
             suiteBrowserDetached = true;
             VdrSuiteHbbtvPresentationStore::BeginSession(
                 runtimeCommand.sessionId);
             VdrSuiteHbbtvMediaStore::BeginSession(
                 runtimeCommand.sessionId);
             SendRenderParameters();
-            launched = browserClient->RedButton(runtimeCommand.channelId);
+            launched = SelectBrowserChannel(runtimeCommand.channelId, true) &&
+                vdrSuiteHbbtvRuntimeService->CanLaunch(runtimeCommand.sessionId, runtimeCommand.channelId) &&
+                browserClient->RedButton(runtimeCommand.channelId);
             if (!launched) {
+                ReleaseBrowserChannel();
                 VdrSuiteHbbtvPresentationStore::EndSession(
                     runtimeCommand.sessionId);
                 VdrSuiteHbbtvMediaStore::EndSession(
@@ -1159,9 +1213,8 @@ void cPluginWeb::MainThreadHook() {
         }
         else {
             isyslog(
-                "[vdrweb] Reject stale VDR-Suite HbbTV launch: requested=%s current=%s",
-                runtimeCommand.channelId.c_str(),
-                currentChannelId.c_str());
+                "[vdrweb] Reject stale VDR-Suite HbbTV launch: requested=%s",
+                runtimeCommand.channelId.c_str());
         }
 
         if (vdrSuiteHbbtvRuntimeService != nullptr) {
@@ -1374,6 +1427,8 @@ cOsdObject *cPluginWeb::MainMenuAction() {
         channelId = *currentChannel->GetChannelID().ToString();
     }
 
+    if (suiteBrowserDetached && nextOsdCommand != REOPEN &&
+        !SelectBrowserChannel(channelId, false)) return nullptr;
     suiteBrowserDetached = false;
     videoWindowClosed = false;
 
@@ -1464,6 +1519,8 @@ bool cPluginWeb::SetupParse(const char *Name, const char *Value) {
 }
 
 bool cPluginWeb::Service(const char *Id, void *Data = nullptr) {
+    if (Id && !strcmp(Id, VDRWEB_HBBTV_RECEIVER_V1))
+        return Data && BindBackgroundAit(*static_cast<VdrWebHbbtvReceiverV1 *>(Data));
     if (Id != nullptr &&
         strcmp(Id, VDRWEB_SERVICE_HBBTV_DISCOVERY_V1) == 0) {
         if (Data == nullptr)

@@ -9,6 +9,7 @@
 #include <string>
 #include <cstdio>
 #include <vdr/tools.h>
+#include <vdr/channels.h>
 #include <libsi/section.h>
 #include <libsi/descriptor.h>
 #include "ait.h"
@@ -53,10 +54,10 @@ inline const char* toHbbtvJson(const char* channelId, const char* channelName, i
 
 class cAIT : public SI::AIT {
 public:
-    cAIT(const u_char *Data, u_short Pid);
+    cAIT(const u_char *Data, u_short Pid, const std::string &channelId, bool background);
 };
 
-cAIT::cAIT(const u_char *Data, u_short Pid) : SI::AIT(Data, true) {
+cAIT::cAIT(const u_char *Data, u_short Pid, const std::string &channelId, bool background) : SI::AIT(Data, true) {
     if (!CheckCRCAndParse())
         return;
 
@@ -145,29 +146,23 @@ cAIT::cAIT(const u_char *Data, u_short Pid) : SI::AIT(Data, true) {
             delete d;
         }
 
+        VdrSuiteHbbtvDiscoveryStore::Upsert(
+            channelId, static_cast<uint32_t>(aitApp.getApplicationId()),
+            static_cast<uint8_t>(aitApp.getControlCode()),
+            static_cast<uint8_t>(ApplPriority),
+            nameBuffer, URLBaseBuffer, URLLocBuffer, URLExtBuffer);
+        // Background sections must neither touch native UI nor block on CEF.
+        if (background) continue;
         std::string json;
         {
-#if APIVERSNUM >= 20301
             LOCK_CHANNELS_READ
-            const cChannel* currentChannel = Channels->GetByNumber(cDevice::CurrentChannel());
-#else
-            const cChannel* currentChannel = Channels->GetByNumber(cDevice::CurrentChannel());
-#endif
-
-            if (currentChannel == nullptr) {
-                continue;
-            }
-
-            const cString currentChannelId = currentChannel->GetChannelID().ToString();
-            VdrSuiteHbbtvDiscoveryStore::Upsert(
-                *currentChannelId,
-                static_cast<uint32_t>(aitApp.getApplicationId()),
-                static_cast<uint8_t>(aitApp.getControlCode()),
-                static_cast<uint8_t>(ApplPriority),
-                nameBuffer, URLBaseBuffer, URLLocBuffer, URLExtBuffer);
-            const char* buffer = toHbbtvJson(currentChannel->GetChannelID().ToString(), currentChannel->Name(), aitApp.getApplicationId(), aitApp.getControlCode(), nameBuffer, URLBaseBuffer, URLLocBuffer, URLExtBuffer);
+            const auto *channel = Channels->GetByChannelID(tChannelID::FromString(channelId.c_str()));
+            if (!channel || channel->Number() != cDevice::CurrentChannel()) continue;
+            const char *buffer = toHbbtvJson(channelId.c_str(), channel->Name(),
+                aitApp.getApplicationId(), aitApp.getControlCode(), nameBuffer,
+                URLBaseBuffer, URLLocBuffer, URLExtBuffer);
             json = buffer;
-            free((void *) buffer);
+            free((void *)buffer);
         }
 
         // an HbbTV application which starts automatically: show the HbbTV hint.
@@ -185,8 +180,29 @@ cAIT::cAIT(const u_char *Data, u_short Pid) : SI::AIT(Data, true) {
 
 // --- cAitFilter ------------------------------------------------------------
 
-cAitFilter::cAitFilter(int Sid) {
-    Trigger(Sid);
+bool PublishHbbtvApplications(const std::string &id, const std::string &name) {
+    VdrWebHbbtvDiscoveryV1 snapshot{};
+    if (!browserClient || id.size() >= sizeof(snapshot.channelId)) return false;
+    snapshot.structSize = sizeof(snapshot);
+    std::memcpy(snapshot.channelId, id.c_str(), id.size() + 1);
+    if (!VdrSuiteHbbtvDiscoveryStore::Read(snapshot) ||
+        snapshot.result != VDRWEB_HBBTV_RESULT_OK) return false;
+    for (unsigned i = 0; i < snapshot.applicationCount; ++i) {
+        const auto &app = snapshot.applications[i];
+        const char *json = toHbbtvJson(id.c_str(), name.c_str(), app.applicationId,
+            app.controlCode, app.name, app.urlBase, app.urlLocation, app.urlExtension);
+        if (!json) return false;
+        const bool sent = browserClient->InsertHbbtv(json);
+        free((void *)json);
+        if (!sent) return false;
+    }
+    return true;
+}
+
+cAitFilter::cAitFilter(const cChannel &channel, bool remote)
+    : channelId(*channel.GetChannelID().ToString()), source(channel.Source()),
+      transponder(channel.Transponder()), transportId(channel.Tid()), background(remote) {
+    Trigger(channel.Sid());
     Set(0x00, SI::TableIdPAT);
 }
 
@@ -208,7 +224,7 @@ void cAitFilter::Trigger(int Sid) {
 }
 
 void cAitFilter::Process(u_short Pid, u_char Tid, const u_char *Data, int Length) {
-    if (browserClient == nullptr) {
+    if (Source() != source || Transponder() != transponder || (!background && !browserClient)) {
         // there is really nothing to do
         return;
     }
@@ -219,7 +235,7 @@ void cAitFilter::Process(u_short Pid, u_char Tid, const u_char *Data, int Length
     if (Pid == 0x00 && Tid == SI::TableIdPAT) {
         if (!pmtNextCheck || now > pmtNextCheck) {
             SI::PAT pat(Data, false);
-            if (!pat.CheckCRCAndParse())
+            if (!pat.CheckCRCAndParse() || (transportId && pat.getTransportStreamId() != transportId))
                 return;
 
             if (pat.getVersionNumber() != patVersion) {
@@ -247,7 +263,7 @@ void cAitFilter::Process(u_short Pid, u_char Tid, const u_char *Data, int Length
     } else if (pmtPid == Pid && Tid == SI::TableIdPMT && Source() && Transponder()) {
         if (pmtVersion == -1 || !pmtNextCheck || now > pmtNextCheck) {
             SI::PMT pmt(Data, false);
-            if (!pmt.CheckCRCAndParse())
+            if (!pmt.CheckCRCAndParse() || pmt.getServiceId() != sid)
                 return;
 
             if (pmtVersion != -1) {
@@ -265,7 +281,7 @@ void cAitFilter::Process(u_short Pid, u_char Tid, const u_char *Data, int Length
                 // component tags for the stream events
                 SI::Descriptor *sd;
                 for (SI::Loop::Iterator its; (sd = stream.streamDescriptors.getNext(its, SI::StreamIdentifierDescriptorTag));) {
-                    StreamEventsComponent(((SI::StreamIdentifierDescriptor *) sd)->getComponentTag(), stream.getPid());
+                    if (!background) StreamEventsComponent(((SI::StreamIdentifierDescriptor *) sd)->getComponentTag(), stream.getPid());
                     delete sd;
                 }
 
@@ -305,7 +321,7 @@ void cAitFilter::Process(u_short Pid, u_char Tid, const u_char *Data, int Length
         }
     } else if (Tid == SI::TableIdAIT && Source() && Transponder()) {
         DSYSLOG("[vdrweb] AIT Pid 0x%04x found \n", Pid);
-        cAIT AIT(Data, Pid);
+        cAIT AIT(Data, Pid, channelId, background);
         Del(Pid, SI::TableIdAIT);
         pmtNextCheck = now + PMT_SCAN_IDLE;
     }

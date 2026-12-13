@@ -16,6 +16,7 @@
 #include "web.h"
 #include "status.h"
 #include "ait.h"
+#include <mutex>
 #include "BrowserClient.h"
 #include "webosdpage.h"
 #include "service/vdrsuite_hbbtv_discovery_service.h"
@@ -190,6 +191,39 @@ inline const char* toChannelJson(const cChannel* channel) {
     return strdup(json.c_str());
 }
 
+namespace {
+std::mutex browserChannelMutex;
+bool remoteChannel = false;
+
+void PublishLocalChannel(const std::string &json) {
+    std::lock_guard<std::mutex> lock(browserChannelMutex);
+    if (!remoteChannel && browserClient) browserClient->InsertChannel(json);
+}
+}
+
+bool SelectBrowserChannel(const std::string &id, bool remote) {
+    std::string json, name;
+    {
+        LOCK_CHANNELS_READ
+        const auto *channel = Channels->GetByChannelID(tChannelID::FromString(id.c_str()));
+        if (!channel) return false;
+        name = channel->Name();
+        const char *buffer = toChannelJson(channel);
+        if (!buffer) return false;
+        json = buffer;
+        free((void *)buffer);
+    }
+    std::lock_guard<std::mutex> lock(browserChannelMutex);
+    remoteChannel = remote;
+    return browserClient && browserClient->InsertChannel(json) &&
+        (!remote || PublishHbbtvApplications(id, name));
+}
+
+void ReleaseBrowserChannel() {
+    std::lock_guard<std::mutex> lock(browserChannelMutex);
+    remoteChannel = false;
+}
+
 // Attach() and Detach() wait for the section handlers, which may wait for the locks of VDR.
 // So they must not run in the channel switch callback, which holds such locks.
 class cHbbtvDeviceStatus::cSwitchWorker : public cThread {
@@ -254,6 +288,7 @@ cHbbtvDeviceStatus::~cHbbtvDeviceStatus() {
    // the filter sends the applications to the browser
    if (device) {
       device->Detach(aitFilter);
+      VdrSuiteHbbtvDiscoveryStore::EndChannel();
    }
    delete aitFilter;
 }
@@ -278,6 +313,7 @@ void cHbbtvDeviceStatus::Switch(int channelNumber, const cDevice *vdrDevice) {
    if (device) {
       isyslog("[vdrweb] Detaching HbbTV ait filter from device %d", device->CardIndex()+1);
       device->Detach(aitFilter);
+      VdrSuiteHbbtvDiscoveryStore::EndChannel();
       delete aitFilter;
       device = nullptr;
       aitFilter = nullptr;
@@ -301,6 +337,7 @@ void cHbbtvDeviceStatus::Switch(int channelNumber, const cDevice *vdrDevice) {
          }
 
          sid = channel->Sid();
+         aitFilter = new cAitFilter(*channel, false);
          lastPresentEventId = 0;
 
          VdrSuiteHbbtvDiscoveryStore::BeginChannel(
@@ -313,10 +350,10 @@ void cHbbtvDeviceStatus::Switch(int channelNumber, const cDevice *vdrDevice) {
 
       // not with the lock of the channels: the browser may answer slowly
       if (browserClient != nullptr) {
-         browserClient->InsertChannel(json);
+         PublishLocalChannel(json);
       }
 
-      device->AttachFilter(aitFilter = new cAitFilter(sid));
+      device->AttachFilter(aitFilter);
       StreamEventsChannelSwitch(device);
       isyslog("[vdrweb] Attached HbbTV ait filter to device %d, vdrDev=%d actDev=%d, Sid=0x%04x", device->CardIndex()+1, vdrDevice->CardIndex()+1,cDevice::ActualDevice()->CardIndex()+1, sid.load());
    }
@@ -350,7 +387,7 @@ void cHbbtvDeviceStatus::CheckProgramme() {
         free((void *) json);
     }
 
-    browserClient->InsertChannel(buffer);
+    PublishLocalChannel(buffer);
 }
 
 void cHbbtvDeviceStatus::SetVolume(int Volume, bool Absolute) {

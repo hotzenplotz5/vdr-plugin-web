@@ -111,6 +111,8 @@ int main()
             return true;
         };
 
+    bool nativeBusy = true;
+    hooks.nativeBusy = [&] { return nativeBusy; };
     VdrSuiteHbbtvRuntimeService runtime(hooks);
     assert(!runtime.KeepsBrowserAlive());
 
@@ -121,6 +123,10 @@ int main()
         1,
         revision);
 
+    auto blocked = launch;
+    assert(runtime.Handle(blocked));
+    assert(blocked.result == VDRWEB_HBBTV_RUNTIME_RESULT_BUSY && launchCount == 0);
+    nativeBusy = false;
     assert(runtime.Handle(launch));
     assert(launch.schemaVersion == VDRWEB_HBBTV_RUNTIME_SCHEMA_V1);
     assert(launch.result == VDRWEB_HBBTV_RUNTIME_RESULT_ACCEPTED);
@@ -130,6 +136,9 @@ int main()
     assert(launchedSession == "session-a");
     assert(launchedChannel == channel);
 
+    assert(runtime.CanLaunch("session-a", channel));
+    assert(!runtime.CanLaunch("session-b", channel));
+    assert(!runtime.CanLaunch("session-a", "C-1-2-3"));
     auto duplicateLaunch = makeRequest(
         VDRWEB_HBBTV_RUNTIME_LAUNCH,
         "session-a",

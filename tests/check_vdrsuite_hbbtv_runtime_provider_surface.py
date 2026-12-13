@@ -191,3 +191,12 @@ for forbidden in ('param_url', 'WebApp-Url-v1.0', 'StartApplication('):
         )
 
 print("RESULT=VDRSUITE_HBBTV_RUNTIME_PROVIDER_SURFACE_PASS")
+
+# A remote launch uses the session's station. No local tune or geometry.
+assert "cDevice::CurrentChannel()" not in hook
+assert "SelectBrowserChannel(runtimeCommand.channelId, true)" in hook
+assert "CanLaunch(runtimeCommand.sessionId, runtimeCommand.channelId)" in hook
+assert "ReleaseBrowserChannel()" in hook
+assert "device->AttachFilter(binding.filter.get())" in web
+assert "device->Detach(filter.get())" in web
+assert "SwitchTo(" not in hook

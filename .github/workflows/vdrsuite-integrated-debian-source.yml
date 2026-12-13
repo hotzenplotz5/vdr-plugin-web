@@ -1,6 +1,9 @@
 name: VDR-Suite HbbTV integrated Debian source and binary (Noble / Resolute)
 
 on:
+  push:
+    branches: ['work/hbbtv-upstream-sync-20261210']
+    paths: ['*.cpp', '*.h', 'service/**', 'tests/**', 'debian/**', '.github/workflows/vdrsuite-integrated-debian-source.yml']
   pull_request:
     paths:
       - 'debian/**'
