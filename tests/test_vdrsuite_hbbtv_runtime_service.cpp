@@ -111,6 +111,8 @@ int main()
             return true;
         };
 
+    bool nativeBusy = true;
+    hooks.nativeBusy = [&] { return nativeBusy; };
     VdrSuiteHbbtvRuntimeService runtime(hooks);
     assert(!runtime.KeepsBrowserAlive());
 
@@ -121,6 +123,10 @@ int main()
         1,
         revision);
 
+    auto blocked = launch;
+    assert(runtime.Handle(blocked));
+    assert(blocked.result == VDRWEB_HBBTV_RUNTIME_RESULT_BUSY && launchCount == 0);
+    nativeBusy = false;
     assert(runtime.Handle(launch));
     assert(launch.schemaVersion == VDRWEB_HBBTV_RUNTIME_SCHEMA_V1);
     assert(launch.result == VDRWEB_HBBTV_RUNTIME_RESULT_ACCEPTED);
@@ -130,6 +136,9 @@ int main()
     assert(launchedSession == "session-a");
     assert(launchedChannel == channel);
 
+    assert(runtime.CanLaunch("session-a", channel));
+    assert(!runtime.CanLaunch("session-b", channel));
+    assert(!runtime.CanLaunch("session-a", "C-1-2-3"));
     auto duplicateLaunch = makeRequest(
         VDRWEB_HBBTV_RUNTIME_LAUNCH,
         "session-a",
@@ -174,6 +183,10 @@ int main()
         VDRWEB_HBBTV_RUNTIME_RESULT_BUSY);
     assert(launchCount == 1);
 
+    runtime.RetainMediaChannel();
+    runtime.RetainMediaChannel();
+    VdrSuiteHbbtvDiscoveryStore::EndChannel();
+    assert(discoveryRevision(channel) == revision);
     auto inputUp = makeRequest(
         VDRWEB_HBBTV_RUNTIME_INPUT,
         "session-a",
@@ -226,7 +239,7 @@ int main()
         "second.html",
         "");
 
-    const std::uint64_t newerRevision = discoveryRevision(channel);
+    std::uint64_t newerRevision = discoveryRevision(channel);
     assert(newerRevision > revision);
 
     auto staleInput = makeRequest(
@@ -283,6 +296,13 @@ int main()
     assert(closedStatus.state == VDRWEB_HBBTV_RUNTIME_STATE_NONE);
     assert(!runtime.KeepsBrowserAlive());
 
+    assert(!VdrSuiteHbbtvDiscoveryStore::Active(channel));
+    VdrSuiteHbbtvDiscoveryStore::BeginChannel(channel);
+    VdrSuiteHbbtvDiscoveryStore::Upsert(channel, 1, 1, 2, "HBBTV-Start",
+        "https://example.invalid/", "start.html", "");
+    VdrSuiteHbbtvDiscoveryStore::Upsert(channel, 2, 2, 5, "Second application",
+        "https://example.invalid/", "second.html", "");
+    newerRevision = discoveryRevision(channel);
     auto afterClose = makeRequest(
         VDRWEB_HBBTV_RUNTIME_INPUT,
         "session-a",

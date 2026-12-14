@@ -5,6 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <map>
 #include <stdint.h>
 #include <string>
 #include <utility>
@@ -45,7 +46,7 @@ struct VdrWebHbbtvApplicationV1 {
 struct VdrWebHbbtvDiscoveryV1 {
     uint32_t structSize;
 
-    // Request: expected current VDR channel id.
+    // Request: requested local or background channel id.
     char channelId[VDRWEB_HBBTV_CHANNEL_ID_MAX];
 
     // Response.
@@ -81,7 +82,7 @@ private:
     };
 
     struct State {
-        std::mutex mutex;
+        unsigned receivers = 0;
         std::string channelId;
         bool receiverActive = false;
         uint64_t revision = 1;
@@ -89,9 +90,32 @@ private:
         std::vector<Application> applications;
     };
 
-    static State &GetState() {
-        static State state;
-        return state;
+    struct Registry {
+        std::mutex mutex;
+        std::string local;
+        State inactive;
+        std::map<std::string, State> channels;
+        uint64_t revision = 1;
+    };
+
+    static Registry &RegistryData() {
+        static Registry data;
+        return data;
+    }
+
+    static void Acquire(Registry &data, const std::string &id) {
+        State &state = data.channels[id];
+        if (state.receivers++ == 0) {
+            state.channelId = id;
+            state.receiverActive = true;
+            Touch(state);
+        }
+    }
+
+    static void Release(Registry &data, const std::string &id) {
+        auto it = data.channels.find(id);
+        if (it != data.channels.end() && --it->second.receivers == 0)
+            data.channels.erase(it);
     }
 
     static uint64_t Now() {
@@ -100,9 +124,7 @@ private:
     }
 
     static void Touch(State &state) {
-        ++state.revision;
-        if (state.revision == 0)
-            state.revision = 1;
+        state.revision = ++RegistryData().revision;
         state.observedAt = Now();
     }
 
@@ -149,35 +171,47 @@ private:
 
 public:
     static void BeginChannel(const std::string &channelId) {
-        State &state = GetState();
-        std::lock_guard<std::mutex> lock(state.mutex);
-
-        const std::string bounded = Bounded(
-            channelId.c_str(),
-            VDRWEB_HBBTV_CHANNEL_ID_MAX - 1U);
-
-        if (state.receiverActive &&
-            state.channelId == bounded)
-        {
-            return;
-        }
-
-        state.channelId = bounded;
-        state.receiverActive = !state.channelId.empty();
-        state.applications.clear();
-        Touch(state);
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        const auto id = Bounded(channelId.c_str(), VDRWEB_HBBTV_CHANNEL_ID_MAX - 1U);
+        if (data.local == id) return;
+        Release(data, data.local);
+        data.local = id;
+        data.inactive.channelId = id;
+        if (!id.empty()) Acquire(data, id);
     }
 
     static void EndChannel() {
-        State &state = GetState();
-        std::lock_guard<std::mutex> lock(state.mutex);
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        if (data.local.empty()) return;
+        Release(data, data.local);
+        data.local.clear();
+        Touch(data.inactive);
+    }
 
-        if (!state.receiverActive && state.applications.empty())
-            return;
+    static void Background(const std::string &id, bool attach) {
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        if (attach) Acquire(data, id);
+        else Release(data, id);
+    }
 
-        state.receiverActive = false;
-        state.applications.clear();
-        Touch(state);
+    // External media replaces the broadcast player. Keep only the descriptor,
+    // never the tuner or filter, and never resurrect a discarded station.
+    static bool Retain(const std::string &id, uint64_t revision) {
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        auto it = data.channels.find(id);
+        if (it == data.channels.end() || it->second.revision != revision) return false;
+        ++it->second.receivers;
+        return true;
+    }
+
+    static bool Active(const std::string &id) {
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        return data.channels.count(id) != 0;
     }
 
     static void Upsert(
@@ -210,8 +244,11 @@ public:
             urlExtension,
             VDRWEB_HBBTV_URL_EXTENSION_MAX - 1U);
 
-        State &state = GetState();
-        std::lock_guard<std::mutex> lock(state.mutex);
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        auto found = data.channels.find(channelId);
+        if (found == data.channels.end()) return;
+        State &state = found->second;
 
         if (!state.receiverActive || state.channelId != channelId)
             return;
@@ -253,8 +290,11 @@ public:
         response.structSize = sizeof(response);
         response.schemaVersion = VDRWEB_HBBTV_SERVICE_SCHEMA_V1;
 
-        State &state = GetState();
-        std::lock_guard<std::mutex> lock(state.mutex);
+        auto &data = RegistryData();
+        std::lock_guard<std::mutex> lock(data.mutex);
+        auto found = data.channels.find(requestedChannel);
+        const State &state = found != data.channels.end() ? found->second :
+            (data.local.empty() ? data.inactive : data.channels.at(data.local));
 
         response.discoveryRevision = state.revision;
         response.observedAt = state.observedAt;

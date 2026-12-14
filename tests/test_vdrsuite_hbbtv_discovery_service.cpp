@@ -118,6 +118,33 @@ int main()
     assert(changed.discoveryRevision > applicationRevision);
     assert(changed.applications[0].priority == 6);
 
+    // Two browser leases share a background service, independent of the TV.
+    const char *remote = "C-1-1051-99999";
+    using Store = VdrSuiteHbbtvDiscoveryStore;
+    Store::Background(remote, true);
+    Store::Background(remote, true);
+    Store::Upsert(remote, 7, 1, 2, "ZDF", "https://example.invalid/", "zdf", "");
+    VdrWebHbbtvDiscoveryV1 background{};
+    requestChannel(background, remote);
+    assert(Store::Read(background) && background.applicationCount == 1);
+    assert(!std::strcmp(background.applications[0].name, "ZDF"));
+    const auto rev = background.discoveryRevision;
+    requestChannel(changed, channel);
+    assert(Store::Read(changed) && changed.applications[0].priority == 6);
+    Store::BeginChannel(remote);
+    Store::Background(remote, false);
+    Store::BeginChannel(channel);
+    requestChannel(background, remote);
+    assert(Store::Read(background) && background.discoveryRevision == rev);
+    Store::Background(remote, false);
+    Store::Upsert(remote, 7, 1, 2, "late", "", "", "");
+    assert(!Store::Active(remote));
+    Store::Background(remote, true);
+    requestChannel(background, remote);
+    assert(Store::Read(background) && background.applicationCount == 0);
+    assert(background.discoveryRevision > rev);
+    Store::Background(remote, false);
+
     VdrWebHbbtvDiscoveryV1 mismatch{};
     requestChannel(mismatch, "C-1-1051-99999");
     assert(VdrSuiteHbbtvDiscoveryStore::Read(mismatch));

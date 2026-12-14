@@ -1,6 +1,7 @@
 This repository's current main branch already includes VDR-Suite HbbTV code.
-For direct Git-tree Debian binary builds only the two Seahawk compatibility
-patches listed in debian/patches/series are applied. Historical HbbTV patches
+For direct Git-tree Debian binary builds only the Seahawk fastscale patch
+listed in debian/patches/series is applied. The system Thrift output API is
+selected by the Makefile compiler probe; the old fixed patch is historical. Historical HbbTV patches
 0001-0004 MUST NOT be applied again to this Git snapshot.
 
 The independent packaging/seahawk/prepare-source.sh reproducibly constructs

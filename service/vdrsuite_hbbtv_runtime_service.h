@@ -101,6 +101,7 @@ struct VdrSuiteHbbtvRuntimeHooks {
     std::function<VdrSuiteHbbtvRuntimeCloseConfirmation(const std::string&)>
         closeConfirmation;
     std::function<bool(const std::string&, const std::string&)> sendInput;
+    std::function<bool()> nativeBusy;
 };
 
 class VdrSuiteHbbtvRuntimeService final {
@@ -147,6 +148,25 @@ public:
         }
     }
 
+    ~VdrSuiteHbbtvRuntimeService() { clearActive(); }
+
+    void RetainMediaChannel() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active_.owned || active_.mediaChannel ||
+            (active_.state != VDRWEB_HBBTV_RUNTIME_STATE_ACTIVE &&
+             active_.state != VDRWEB_HBBTV_RUNTIME_STATE_STARTING)) return;
+        active_.mediaChannel = VdrSuiteHbbtvDiscoveryStore::Retain(
+            active_.channelId, active_.descriptorRevision);
+    }
+
+    bool CanLaunch(const std::string &session, const std::string &channel) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return active_.owned && active_.sessionId == session && active_.channelId == channel &&
+            active_.state == VDRWEB_HBBTV_RUNTIME_STATE_STARTING &&
+            currentDiscovery(channel, active_.descriptorRevision, active_.applicationId, true)
+                == VDRWEB_HBBTV_RUNTIME_RESULT_OK;
+    }
+
     bool CompleteLaunch(const std::string& sessionId, bool success)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -159,7 +179,7 @@ public:
             active_.state = VDRWEB_HBBTV_RUNTIME_STATE_ACTIVE;
         }
         else {
-            active_ = {};
+            clearActive();
         }
         return true;
     }
@@ -173,7 +193,7 @@ public:
         }
 
         if (success) {
-            active_ = {};
+            clearActive();
         }
         else {
             active_.state = VDRWEB_HBBTV_RUNTIME_STATE_FAILED;
@@ -184,12 +204,19 @@ public:
 private:
     struct ActiveSession {
         bool owned = false;
+        bool mediaChannel = false;
         std::string sessionId;
         std::string channelId;
         std::uint32_t applicationId = 0;
         std::uint64_t descriptorRevision = 0;
         std::uint8_t state = VDRWEB_HBBTV_RUNTIME_STATE_NONE;
     };
+
+    void clearActive() {
+        if (active_.mediaChannel)
+            VdrSuiteHbbtvDiscoveryStore::Background(active_.channelId, false);
+        active_ = {};
+    }
 
     static bool boundedText(
         const char* value,
@@ -355,6 +382,11 @@ private:
             return true;
         }
 
+        if (hooks_.nativeBusy && hooks_.nativeBusy()) {
+            response.result = VDRWEB_HBBTV_RUNTIME_RESULT_BUSY;
+            return true;
+        }
+
         std::string closingSessionId;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -378,7 +410,7 @@ private:
                     active_.state ==
                         VDRWEB_HBBTV_RUNTIME_STATE_CLOSING)
                 {
-                    active_ = {};
+                    clearActive();
                 }
             }
         }
@@ -409,7 +441,7 @@ private:
         if (!hooks_.scheduleLaunch || !hooks_.scheduleLaunch(sessionId, channelId)) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (active_.owned && active_.sessionId == sessionId)
-                active_ = {};
+                clearActive();
             response.result = VDRWEB_HBBTV_RUNTIME_RESULT_RUNTIME_UNAVAILABLE;
             response.state = VDRWEB_HBBTV_RUNTIME_STATE_FAILED;
             return true;
@@ -451,7 +483,7 @@ private:
             if (confirmation ==
                 VdrSuiteHbbtvRuntimeCloseConfirmation::Confirmed)
             {
-                active_ = {};
+                clearActive();
                 response.result =
                     VDRWEB_HBBTV_RUNTIME_RESULT_SESSION_NOT_ACTIVE;
                 response.state = VDRWEB_HBBTV_RUNTIME_STATE_NONE;
@@ -461,7 +493,7 @@ private:
             if (confirmation ==
                 VdrSuiteHbbtvRuntimeCloseConfirmation::Failed)
             {
-                active_ = {};
+                clearActive();
                 response.result =
                     VDRWEB_HBBTV_RUNTIME_RESULT_SESSION_NOT_ACTIVE;
                 response.state = VDRWEB_HBBTV_RUNTIME_STATE_NONE;
